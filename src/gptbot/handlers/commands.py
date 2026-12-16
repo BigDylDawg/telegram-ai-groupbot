@@ -45,6 +45,7 @@ from gptbot.db import history, notes, preferences, rsvps, traffic, usage, worksp
 from gptbot.db.models import SMOKE
 from gptbot.db.session import Database
 from gptbot.handlers import chat as chat_handler
+from gptbot.handlers import drawing
 from gptbot.handlers.chat import (
     BUDGET_USD_KEY,
     CATALOGUE_KEY,
@@ -148,6 +149,12 @@ Ask for a picture and the bot draws one. Reply to a picture, its own or anyone's
 with what to change, or send a photo with it. Each chat can have {cap} a day.
 """
 
+# Added to it while Claude can draw (Phase 45).
+DRAWINGS = """\
+When that is not possible, a Claude model draws one instead, which comes a few
+minutes after the reply. Each chat can have {cap} of those a day.
+"""
+
 
 # Shown only while Claude can run code (Phase 43), which is what opens them.
 FILES = """
@@ -188,6 +195,8 @@ def help_text(bot_data: dict[str, Any], *, owner: bool = False) -> str:
     pictures = ""
     if isinstance(bot_data.get(chat_handler.IMAGES_KEY), ImageGeneration):
         pictures = PICTURES.format(cap=bot_data.get(chat_handler.IMAGE_CAP_KEY))
+        if bot_data.get(drawing.MODEL_KEY):
+            pictures += DRAWINGS.format(cap=bot_data.get(drawing.CAP_KEY))
     claude = bot_data.get(chat_handler.CLAUDE_KEY)
     opens = isinstance(claude, ClaudeClient) and CODE_TOOL_NAME in claude.server_tools()
     noted = NOTES if bot_data.get(NOTES_ON_KEY) else ""

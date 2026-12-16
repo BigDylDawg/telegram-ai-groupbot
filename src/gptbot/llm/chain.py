@@ -36,7 +36,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from gptbot.llm import generations
+from gptbot.llm import drawing, generations
 from gptbot.llm.budget import clamp, widen
 from gptbot.llm.changelog import (
     CHANGELOG_TOOL,
@@ -55,6 +55,7 @@ from gptbot.llm.client import (
     session_id,
 )
 from gptbot.llm.documents import has_document, without_documents
+from gptbot.llm.drawing import Drawer
 from gptbot.llm.errors import (
     EmptyCompletion,
     LLMBadRequest,
@@ -257,6 +258,7 @@ class ModelChain:
         claude_only: tuple[str, ...] = (),
         changelog: ChangelogReader | None = None,
         workspace: str | None = None,
+        drawer: Drawer | None = None,
     ) -> None:
         if not chain:
             raise ValueError("chain must not be empty")
@@ -325,6 +327,9 @@ class ModelChain:
         # The sandbox of an earlier turn, on a view from in_workspace, for
         # Claude attempts that run code (Phase 43).
         self._workspace = workspace
+        # Starts a drawing by code when the image model cannot be paid for, on a
+        # view from with_drawing (llm/drawing.py, Phase 45).
+        self._drawer = drawer
 
     @property
     def primary(self) -> str:
@@ -518,6 +523,10 @@ class ModelChain:
             self._chain, tool_capable=frozenset(tool_capable), images=images, withheld=withheld
         )
 
+    def with_drawing(self, drawer: Drawer) -> ModelChain:
+        """A view of this chain that has Claude draw what the image model cannot be paid for."""
+        return self._derive(self._chain, drawer=drawer)
+
     def for_chat(self, chat_id: int) -> ModelChain:
         """A view of this chain answering `chat_id`, for the prompt cache on either API.
 
@@ -677,6 +686,7 @@ class ModelChain:
         claude_only: tuple[str, ...] | None = None,
         changelog: ChangelogReader | None = None,
         workspace: str | None = None,
+        drawer: Drawer | None = None,
     ) -> ModelChain:
         """A sibling over `chain`, sharing the client and carrying every setting.
 
@@ -712,6 +722,7 @@ class ModelChain:
             claude_only=claude_only if claude_only is not None else self._claude_only,
             changelog=changelog if changelog is not None else self._changelog,
             workspace=workspace if workspace is not None else self._workspace,
+            drawer=drawer if drawer is not None else self._drawer,
         )
 
     @property
@@ -2115,12 +2126,17 @@ class ModelChain:
         """Draw the picture asked for: it, or None, and the note for the answer. Never raises.
 
         No fallback image model, by the owner's choice: a picture that fails is
-        answered in words. The photo in the current turn, if any, goes along
+        answered in words, unless it is money that stops it and Claude can draw
+        it instead (_drawn_by_code). The photo in the current turn, if any, goes along
         as the picture to edit.
         """
         reference = reference_from(messages)
         withheld = self._withheld
-        if withheld is None and self._images is not None and self._walled(self._images.model):
+        if (
+            withheld is None
+            and self._images is not None
+            and (not self._images.model or self._walled(self._images.model))
+        ):
             withheld = "funds"
         # Lengths and flags, never the prompt: it is made of what people said.
         log.info(
@@ -2134,7 +2150,7 @@ class ModelChain:
         if self._images is None:
             return None, image_failed_block()
         if withheld is not None:
-            return None, withheld_block(withheld)
+            return None, self._drawn_by_code(request, withheld, edit=reference is not None)
         if not request.prompt:
             log.warning("image_failed", model=self._images.model, error="no usable prompt")
             return None, image_failed_block()
@@ -2152,7 +2168,7 @@ class ModelChain:
             )
             if isinstance(exc, LLMPaymentRequired):
                 self._unfunded(exc, stage="image", models=[self._images.model])
-                return None, withheld_block("funds")
+                return None, self._drawn_by_code(request, "funds", edit=reference is not None)
             return None, image_failed_block()
         log.info(
             "image_generated",
@@ -2165,6 +2181,25 @@ class ModelChain:
             elapsed_ms=self._elapsed_ms(began),
         )
         return image, made_block()
+
+    def _drawn_by_code(self, request: ImageRequest, withheld: Withheld, *, edit: bool) -> str:
+        """Have Claude draw what the image model cannot be paid for; the note for the answer.
+
+        Only where it is money that stops the image model: a chat past its
+        daily pictures has had them. Never an edit, since a photo cannot be
+        redrawn as shapes, and not while the Claude credit is spent.
+        """
+        if (
+            self._drawer is None
+            or withheld == "limit"
+            or edit
+            or not request.prompt
+            or self._credit.stands()
+        ):
+            return withheld_block(withheld)
+        started = self._drawer(request)
+        log.info("drawing_requested", outcome=started, prompt_chars=len(request.prompt))
+        return drawing.block(started)
 
     def _quota_exhausted(self, resets_in: float, cause: LLMError | None) -> LLMQuotaExhausted:
         """Give up on a wall, saying when it clears rather than 'try shortly'."""

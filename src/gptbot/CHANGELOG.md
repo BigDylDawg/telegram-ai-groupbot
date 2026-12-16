@@ -10,6 +10,11 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.16.6
+
+- When I can't make a picture the usual way, a Claude model now draws one instead. Ask the same way you always have: I answer first, and the picture follows in a minute or three. It is best at cartoons, cards and posters.
+- Reply to one of those with a change, like "make the hat red", and only that changes.
+
 ## 2026.12.16.5
 
 - Reply to anyone's file, a PDF, a spreadsheet or a text file, and ask me about it. Until now I only opened files sent to me, and photos.

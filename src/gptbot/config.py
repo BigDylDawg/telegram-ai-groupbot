@@ -197,6 +197,13 @@ class Settings(BaseSettings):
     # Pictures one chat may have drawn per UTC day. A guard on spend rather than
     # a ration: the budget above still stops them for every chat at once.
     llm_image_daily_cap: int = Field(default=10, ge=0)
+    # Claude drawing with code in its sandbox when the image model cannot be
+    # paid for, or none is set (llm/drawing.py). A Claude entry, such as
+    # anthropic:claude-opus-5-5; empty, the default, turns it off. A drawing
+    # takes a minute or three and measured $0.12 to $0.46 on Opus 5.5, so its
+    # cap per chat and UTC day is its own, and lower.
+    llm_drawing_model: str = ""
+    llm_drawing_daily_cap: int = Field(default=5, ge=0)
     # Sized for high effort: reasoning is spent first, so the budget has to
     # cover the thinking and still leave room for a full answer.
     llm_max_tokens: int = Field(default=4000, ge=MAX_TOKENS_FLOOR)
@@ -392,6 +399,13 @@ class Settings(BaseSettings):
         wanted = [model for model in self.model_chain if is_claude(model)]
         if is_claude(self.chime_check_model):
             wanted.append(self.chime_check_model)
+        if self.llm_drawing_model:
+            if not is_claude(self.llm_drawing_model):
+                raise ValueError(
+                    f"LLM_DRAWING_MODEL must be a Claude entry such as "
+                    f"anthropic:claude-opus-5-5, got {self.llm_drawing_model!r}"
+                )
+            wanted.append(self.llm_drawing_model)
         has_key = self.anthropic_api_key is not None and bool(
             self.anthropic_api_key.get_secret_value().strip()
         )
@@ -405,8 +419,9 @@ class Settings(BaseSettings):
     @property
     def uses_claude(self) -> bool:
         """Whether anything is configured to call the Claude API."""
-        return any(is_claude(model) for model in self.model_chain) or is_claude(
-            self.chime_check_model
+        return any(
+            is_claude(model)
+            for model in (*self.model_chain, self.chime_check_model, self.llm_drawing_model)
         )
 
     @property

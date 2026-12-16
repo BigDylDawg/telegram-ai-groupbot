@@ -217,6 +217,8 @@ def tally(records: Records, *, group: bool) -> Recap:
             everyone.add(person)
     features: Counter[str] = Counter()
     for when, kind in usage:
+        # However it was drawn, it was a picture.
+        kind = "image" if kind == "drawing" else kind
         month = _month_of(when.date())
         if kind == "reply":
             by_month.setdefault(month, Counter())["replies"] += 1

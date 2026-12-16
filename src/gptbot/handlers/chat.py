@@ -64,7 +64,7 @@ from gptbot.core.streaming import StreamRenderer, taken_over
 from gptbot.core.traffic import TrafficCounter
 from gptbot.core.typing_indicator import TypingIndicator
 from gptbot.db import chatter, history, memories, notes, preferences, recall, usage, workspaces
-from gptbot.db.models import CHIME, IMAGE, REPLY, Chatter, StoredMessage, UsageKind
+from gptbot.db.models import CHIME, DRAWING, IMAGE, REPLY, Chatter, StoredMessage, UsageKind
 from gptbot.db.reminders import utc
 from gptbot.db.session import Database
 from gptbot.llm import names
@@ -74,6 +74,7 @@ from gptbot.llm.claude import FETCH_TOOL_NAME, MAX_FILES, ClaudeClient, SandboxF
 from gptbot.llm.claude_models import CHAT_EFFORTS, ClaudeModel
 from gptbot.llm.client import Message as ApiMessage
 from gptbot.llm.documents import document_part, text_of
+from gptbot.llm.drawing import Order, without_note
 from gptbot.llm.errors import (
     CatalogueUnavailable,
     LLMError,
@@ -953,6 +954,8 @@ class _Turn:
     # Pictures this chat has had drawn today (UTC), from usage rows, so a
     # deploy resets nothing. 0 when pictures are off, since nothing reads it.
     images_today: int
+    # The same for pictures Claude drew with code, which have a cap of their own.
+    drawings_today: int
     # A monitored group's kept messages, oldest first; None when not monitored,
     # which is different from monitored with nothing kept: only the first
     # leaves the history budget alone.
@@ -1151,6 +1154,8 @@ async def _answer(
     chain = _with_changelog(chain, bot_data)
     asked: list[ReminderOutcome] = []
     chain = _with_reminders(chain, bot_data, message, typing, outcomes=asked)
+    order = Order()
+    chain = _with_drawing(chain, bot_data, message, turn, order, question_id=message.message_id)
     if links:
         # Last, once every function this turn offers is known (_link_lead).
         chain = _link_lead(message, chain, turn, links)
@@ -1202,7 +1207,7 @@ async def _answer(
 
     stream_enabled = bool(bot_data.get(STREAM_KEY, True))
     written: list[str] = []
-    async with _sandbox(bot_data, message.chat_id, chain, written) as recording:
+    async with _sandbox(bot_data, message.chat_id, chain, written) as recording, order.turn():
         uploaded: list[tuple[str, int | None]] = []
         if whole is not None and attachment is not None:
             if await _upload(message, bot_data, payload, attachment, whole, written):
@@ -1228,9 +1233,11 @@ async def _answer(
                 db,
                 chat_id=message.chat_id,
                 role="user",
-                # What became of a reminder it asked for, or the next message
-                # would have the model set it again.
-                content=_with_note(user_content, asked_note(asked[0]) if asked else None),
+                # What became of a reminder or a picture it asked for, or the
+                # next message would have the model ask again.
+                content=_with_note(
+                    _with_note(user_content, asked_note(asked[0]) if asked else None), order.note
+                ),
                 speaker=speaker,
                 telegram_message_id=message.message_id,
             )
@@ -1333,10 +1340,13 @@ async def _prepare(
         monitored: list[Chatter] | None = None
         if allowlisted_group(message, bot_data) and await preferences.watching(db, message.chat_id):
             monitored = await chatter.recent(db, message.chat_id, limit=window.KEEP_ROWS)
-        images_today = 0
+        images_today = drawings_today = 0
         if isinstance(bot_data.get(IMAGES_KEY), ImageGeneration):
             images_today = await usage.count_since(
                 db, chat_id=message.chat_id, kind=IMAGE, since=_day_start()
+            )
+            drawings_today = await usage.count_since(
+                db, chat_id=message.chat_id, kind=DRAWING, since=_day_start()
             )
 
     # Asked of what the chat could reach before the wall, so a name the wall
@@ -1460,6 +1470,7 @@ async def _prepare(
         memories=remembered.render(kept),
         chatter=monitored,
         images_today=images_today,
+        drawings_today=drawings_today,
         named=named,
     )
 
@@ -1854,6 +1865,29 @@ def _with_reminders(
         return outcome
 
     return chain.with_reminders(noting, listing.tool_models())
+
+
+def _with_drawing(
+    chain: ModelChain,
+    bot_data: dict[str, Any],
+    message: Message,
+    turn: _Turn,
+    order: Order,
+    *,
+    question_id: int | None,
+) -> ModelChain:
+    """Let Claude draw a picture the image model cannot be paid for (Phase 45).
+
+    Apart from _offer_tools because the drawing is bound to the message it
+    answers and to the question stored for it, whose note `order` carries.
+    """
+    # Here rather than at the top: handlers/drawing.py imports this module.
+    from gptbot.handlers import drawing
+
+    drawer = drawing.drawer_for(
+        message, bot_data, order, made_today=turn.drawings_today, question_id=question_id
+    )
+    return chain if drawer is None else chain.with_drawing(drawer)
 
 
 def _offer_tools(chain: ModelChain, bot_data: dict[str, Any], turn: _Turn) -> ModelChain:
@@ -2916,7 +2950,7 @@ async def _redo(
     # so a redo by anything else would answer about a page it never saw.
     links, unseen = _retried_links(bot_data, message.chat_id, asked)
     note = links_note(unseen) if unseen else None
-    content = _with_note(asked.content, note)
+    content = _with_note(without_note(asked.content), note)
     if steer is not None:
         content = f"{content}\n\n{steer_note(steer)}"
 
@@ -2974,6 +3008,10 @@ async def _redo(
         redo=True,
         redone_message_id=asked.telegram_message_id,
     )
+    order = Order()
+    chain = _with_drawing(
+        chain, bot_data, message, turn, order, question_id=asked.telegram_message_id
+    )
     if links:
         chain = _link_lead(message, chain, turn, links, retry=True)
     read = bool(links) and claude_reads(chain)
@@ -2981,7 +3019,7 @@ async def _redo(
     chain = _enter_workspace(chain, payload, box, box_note)
 
     stream_enabled = bool(bot_data.get(STREAM_KEY, True))
-    async with _sandbox(bot_data, message.chat_id, chain) as recording:
+    async with _sandbox(bot_data, message.chat_id, chain) as recording, order.turn():
         generated = await _generate(
             message,
             bot_data,

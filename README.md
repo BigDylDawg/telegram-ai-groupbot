@@ -297,6 +297,8 @@ them removed the bot runs on a single free model and reads no images.
 | **Pictures** | | |
 | `LLM_IMAGE_MODEL` | empty | The model that draws, e.g. `google/gemini-nano-banana-2.1`. Empty means no pictures |
 | `LLM_IMAGE_DAILY_CAP` | `10` | Pictures each chat may have per UTC day |
+| `LLM_DRAWING_MODEL` | empty | The Claude model that draws with code when the image model cannot be paid for, e.g. `anthropic:claude-opus-5-5`. Empty turns it off |
+| `LLM_DRAWING_DAILY_CAP` | `5` | Pictures Claude may draw for each chat per UTC day |
 | **Limits** | | |
 | `RATE_LIMIT_BURST`, `RATE_LIMIT_PER_MINUTE` | `5`, `12` | Messages per person back to back, then per minute |
 | **Group features** | | |
@@ -668,10 +670,19 @@ draws through OpenRouter's image API at about 1024 pixels, sends the picture,
 and the model adds a line about it. To change a picture, reply to it, the
 bot's or anyone's, with what to change, or send a photo with it.
 
-There is one image model and no fallback: if it fails, the bot says so. Each
-chat gets `LLM_IMAGE_DAILY_CAP` pictures a UTC day, and past the monthly budget
+If the image model fails, the bot says so. Each chat gets `LLM_IMAGE_DAILY_CAP` pictures a UTC day, and past the monthly budget
 none at all; asked anyway, the model explains why. A picture is never stored:
 the conversation keeps only the description it was drawn from.
+
+With `LLM_DRAWING_MODEL` set to a Claude model, such as
+`anthropic:claude-opus-5-5`, Claude draws what the image model cannot be paid
+for, or everything when no image model is set. People ask in the same words. It
+writes the picture as a web page and photographs it in Anthropic's sandbox, so
+it is good at cartoons, cards and posters with exact text, and cannot do photos,
+likenesses or changes to a photo. The reply comes first and the picture one to
+three minutes later. On Opus 5.5 one measured $0.17 to $0.46, so each chat has a
+smaller cap of its own, `LLM_DRAWING_DAILY_CAP`. With code execution on too,
+reply to a drawing with what to change.
 
 ### Personas
 

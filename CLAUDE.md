@@ -530,9 +530,32 @@ If a change makes one of these tests fail, the change is wrong.
   models on 2026-10-06, all paid, and the separate Images API 59, one listed at
   $0 and unproven. So `LLM_IMAGE_MODEL` names a single model, called through
   `/images` rather than chat completions, and by the owner's choice there is no
-  fallback image model: a failed picture is answered in words. Empty, the
-  default, means no pictures. Vision models still read images and reply with
+  fallback image model: a failed picture is answered in words, except where Claude
+  draws it (the next rule). Empty, the
+  default, means no pictures unless Claude draws. Vision models still read images and reply with
   text.
+- **Claude draws, with code, only what the image model cannot be paid for.**
+  (Phase 45, 2026-12-16, the owner's choice, `LLM_DRAWING_MODEL`, off by
+  default, `llm/drawing.py`, `handlers/drawing.py`, PROJECT_PLAN.md 5.31.) The
+  same `generate_image` function, its bytes unchanged, and no command: people
+  ask as they always did. `ModelChain._drawn_by_code` takes over where the
+  answer was `withheld_block("funds")` or `"budget"`, or where no image model is
+  set; never past the chat's daily pictures, never for a photo to change, never
+  while the credit wall stands, and never for any other failure. It is an SVG
+  page photographed by the browser in Anthropic's sandbox, as a request of its
+  own: only the prompt the model wrote goes in, the model and effort come from
+  configuration and code, not the chat's pin or `/effort`. Measured on Opus 5.5
+  at medium: 59 to 186 seconds, $0.17 to $0.46; low effort was half the price
+  and visibly worse. It runs as a task, since updates are handled one at a time,
+  one per chat, and nothing about it is said before the reply is sent and stored
+  (`Order.answered`). The stored question says what became of it (`NOTES`), as a
+  reminder's does, or the next message would ask again. A row of kind `drawing`
+  is written with or without a picture, because a drawing that comes to nothing
+  is billed, and `LLM_DRAWING_DAILY_CAP` counts those. The instructions say never
+  to open the PNG: the sandbox's viewer returns it as text, and one look cost
+  $0.92. A reply to a drawing changes it through the Phase 43 sandbox, by
+  editing its program. A deploy ends one in flight, marked not drawn. Never run
+  a model's Blender or other drawing code on this host.
 - **Filter the chain before sending an image.** Only some models accept image
   input; the rest return a hard 400 ("No endpoints found that support image
   input"). `Settings.vision_chain` is the filtered list and

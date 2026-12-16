@@ -45,6 +45,7 @@ from gptbot.handlers import (
     commands,
     compare,
     credit_notice,
+    drawing,
     effort,
     errors,
     games,
@@ -362,6 +363,8 @@ async def _close_resources(application: Application) -> None:  # type: ignore[ty
     health = application.bot_data.get(HEALTH_KEY)
     if isinstance(health, HealthServer):
         await health.stop()
+    # While Claude, to delete their files, and the database are still open.
+    await drawing.stop(application.bot_data)
 
     client = application.bot_data.get(chat.CLIENT_KEY)
     if isinstance(client, OpenRouterClient):
@@ -672,9 +675,12 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
     # share the tool listing with search, which the job below keeps fresh.
     image_model = settings.llm_image_model.strip()
     application.bot_data[chat.IMAGES_KEY] = (
-        ImageGeneration(model=image_model) if image_model else None
+        # With no image model the function is still offered when Claude can draw.
+        ImageGeneration(model=image_model) if image_model or settings.llm_drawing_model else None
     )
     application.bot_data[chat.IMAGE_CAP_KEY] = settings.llm_image_daily_cap
+    application.bot_data[drawing.MODEL_KEY] = settings.llm_drawing_model
+    application.bot_data[drawing.CAP_KEY] = settings.llm_drawing_daily_cap
 
     if application.job_queue is not None:
         application.job_queue.run_repeating(
@@ -761,7 +767,8 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
             application.job_queue.run_repeating(
                 _refresh_flex_routes, interval=TOOL_MODELS_REFRESH_SECONDS, first=5
             )
-        if settings.llm_web_search or image_model or settings.history_recall_tokens:
+        pictures = application.bot_data[chat.IMAGES_KEY] is not None
+        if settings.llm_web_search or pictures or settings.history_recall_tokens:
             # First run within seconds, so search and pictures are available
             # shortly after startup rather than an hour into it.
             application.job_queue.run_repeating(
@@ -805,5 +812,7 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
         web_search_results=settings.llm_web_search_results,
         image_model=image_model or None,
         image_daily_cap=settings.llm_image_daily_cap,
+        drawing_model=settings.llm_drawing_model or None,
+        drawing_daily_cap=settings.llm_drawing_daily_cap,
     )
     return application

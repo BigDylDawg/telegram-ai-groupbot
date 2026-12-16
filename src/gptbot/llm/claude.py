@@ -70,10 +70,11 @@ from anthropic.types.beta import (
     BetaWebSearchToolResultError,
 )
 
-from gptbot.llm import pdf_links, warming
+from gptbot.llm import drawing, pdf_links, warming
 from gptbot.llm.changelog import CHANGELOG_TOOL_NAME
 from gptbot.llm.claude_models import ClaudeModel, from_listing
 from gptbot.llm.client import Completion, Message
+from gptbot.llm.drawing import Drawn
 from gptbot.llm.errors import (
     EmptyCompletion,
     LLMBadRequest,
@@ -82,6 +83,7 @@ from gptbot.llm.errors import (
     LLMRateLimited,
     LLMRefused,
 )
+from gptbot.llm.image import ImageRequest
 from gptbot.llm.pdf_links import MAX_LINKED_PDF_PAGES, MEASURE_PROMPT
 from gptbot.llm.providers import claude_entry, claude_model_id, is_claude
 from gptbot.llm.reminder import REMINDER_TOOL_NAME
@@ -1090,6 +1092,58 @@ class ClaudeClient:
             tool_calls=calls,
             files=files,
             workspace=_workspace(parts, named, refused="container" not in sent),
+        )
+
+    async def draw(self, model: str, request: ImageRequest, *, written: list[str]) -> Drawn:
+        """Draw `request` with code, in a sandbox of its own (llm/drawing.py).
+
+        Nothing of the conversation is sent. Each file is noted in `written`
+        as its block arrives, as in stream(), and the caller deletes them all.
+        A drawing that came to nothing is returned rather than raised, since
+        it was billed; LLMError is for a request that failed, or ran past
+        TIMEOUT_SECONDS, and reported no usage.
+        """
+        params = self._params(
+            model,
+            [{"role": "user", "content": drawing.instructions(request)}],
+            max_tokens=drawing.MAX_TOKENS,
+            effort=drawing.EFFORT,
+            tools=None,
+        )
+        params["tools"] = [{"type": CODE_TOOL_TYPE, "name": CODE_TOOL_NAME}]
+        parts: list[BetaMessage] = []
+        try:
+            async with asyncio.timeout(drawing.TIMEOUT_SECONDS):
+                for _ in range(MAX_CONTINUATIONS + 1):
+                    async with self._client.beta.messages.stream(**params) as events:
+                        async for event in events:
+                            if isinstance(event, BetaRawContentBlockStartEvent):
+                                _note_written(written, _block_files(event.content_block))
+                        final = await events.get_final_message()
+                    _note_written(written, file_ids([final]))
+                    parts.append(final)
+                    if final.stop_reason != "pause_turn":
+                        break
+                    params = _resumed(params, final)
+        except anthropic.APIError as exc:
+            raise self._error(exc) from exc
+        except TimeoutError as exc:
+            raise LLMError(f"drawing took over {drawing.TIMEOUT_SECONDS:.0f}s") from exc
+        _log_tool_failures(model, parts)
+        usage = _usage(parts)
+        made = file_ids(parts)
+        box = next((part.container for part in reversed(parts) if part.container), None)
+        return Drawn(
+            model=claude_entry(parts[-1].model),
+            # The last: a program fixed and run again writes a better one after.
+            file_id=made[-1] if made else None,
+            container_id=None if box is None else box.id,
+            stopped=parts[-1].stop_reason,
+            prompt_tokens=usage["prompt_tokens"],
+            completion_tokens=usage["completion_tokens"],
+            cached_tokens=usage["prompt_tokens_details"]["cached_tokens"],
+            cache_write_tokens=usage["prompt_tokens_details"]["cache_write_tokens"],
+            cost=usage["cost"],
         )
 
     def _to_send(self, parts: Sequence[BetaMessage]) -> tuple[str, ...]:

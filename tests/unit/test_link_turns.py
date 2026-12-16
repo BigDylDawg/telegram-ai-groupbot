@@ -218,6 +218,7 @@ def turn_of(chain: ModelChain, *, pinned: str | None = None, named: str | None =
         persona=None,
         memories=None,
         images_today=0,
+        drawings_today=0,
         chatter=None,
         named=named,
     )

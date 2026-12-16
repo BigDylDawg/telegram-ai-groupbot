@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from gptbot.db import recall
 from gptbot.db.models import Role, StoredMessage
+from gptbot.llm import drawing
 
 # Hard ceiling on rows pulled per turn. The token budget is meant to bite
 # first, and at the default one a window of ordinary chat is roughly 190 rows,
@@ -86,6 +87,22 @@ async def replace_reply(
     record.content = content
     record.model = model
     # The old reply's words, out of the recall index as well as the row.
+    await recall.scrub(session)
+    return True
+
+
+async def settle_drawing(
+    session: AsyncSession, chat_id: int, telegram_message_id: int, note: str
+) -> bool:
+    """Say on a stored question what became of the picture it asked for. False if it is gone.
+
+    In place, so its ID and the history window stay where they were, and the
+    recall index is scrubbed as for any rewrite.
+    """
+    record = await find_by_telegram_id(session, chat_id, telegram_message_id)
+    if record is None or record.role != "user":
+        return False
+    record.content = drawing.settled(record.content, note)
     await recall.scrub(session)
     return True
 

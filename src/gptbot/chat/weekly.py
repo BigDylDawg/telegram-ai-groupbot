@@ -36,6 +36,7 @@ MAX_GROUPS = 8
 # (chime_react) counts as a check too, as the chime's daily cap counts it.
 OTHER_KINDS: tuple[tuple[str, str], ...] = (
     ("image", "Pictures"),
+    ("drawing", "Pictures drawn by Claude"),
     ("compare", "Side-by-side answers"),
     ("catchup", "Catch-ups"),
     ("wrapped", "Recaps"),

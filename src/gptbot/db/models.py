@@ -36,6 +36,7 @@ UsageKind = Literal[
     "chime",
     "chime_react",
     "image",
+    "drawing",
     "smoke",
     "compare",
     "note",
@@ -60,6 +61,10 @@ CHIME_REACT: UsageKind = "chime_react"
 # A picture the image model drew. Its own row beside the reply that came with
 # it, so the budget counts its cost and the daily cap counts pictures.
 IMAGE: UsageKind = "image"
+# A picture Claude drew with code (Phase 45), recorded even when it came to
+# nothing, since it was billed. Counted apart from the image model's: it costs
+# several times as much, so it has a smaller daily cap.
+DRAWING: UsageKind = "drawing"
 # The one-line call that checks a model answers before /modellist pins it.
 # Billed like any completion, so the budget counts it; until 2026-11-24 it
 # recorded nothing.

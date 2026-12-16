@@ -3721,6 +3721,40 @@ the cache and so renews it for an hour.
 
 Acceptance: `tests/unit/test_cache_warm.py`.
 
+### 5.31 Phase 45: Claude draws when the image model cannot be paid for
+
+**Done 2026-12-16**, behind `LLM_DRAWING_MODEL`, off by default
+(`llm/drawing.py`, `handlers/drawing.py`, `ClaudeClient.draw`,
+`ModelChain.with_drawing`). No Claude model outputs an image, but one can write
+a picture as code and photograph it in Anthropic's sandbox. Asked for with no
+command of its own: a picture is requested in plain words as before, and the
+image model still goes first.
+
+Routes tried, on Opus 5.5:
+
+| Route | Result | Time | Cost |
+|---|---|---|---|
+| SVG and CSS page, the sandbox's Chromium | 3 of 3, finished looking, exact text | 59 to 186 s | $0.17 to $0.46 |
+| Scene as data, a fixed Blender renderer | 3 of 3, toy-like | 65 to 119 s | $0.06 to $0.11 |
+| Blender code written freely | 1 of 3, its roof folded wrongly | about 4 min | one failure $0.49 |
+
+- Blender runs in the sandbox only as a 400 MB upload, and running a model's
+  code for it on this host was ruled out: Blender does not limit what a script
+  may do, and the people in a chat would be steering it.
+- At low effort the same prompt took 44 seconds and $0.12 and looked plainly
+  worse than at medium (96 seconds, $0.25), so medium is fixed in code.
+- A look at its own picture is left out: the viewer returns a PNG as text
+  (218,624 tokens, $0.92).
+- Replying "make the surfboard green" to a drawing changed the board alone, in
+  15 to 20 seconds, on Opus and Fable, through the follow-up sandbox (5.29).
+
+Chromium is in the sandbox but not in its documented library list, so
+`probe.py::check_drawing_browser` is what would notice it going.
+
+Acceptance: `tests/unit/test_drawing.py`. Live on Opus and Fable: one picture
+for one request, none repeated on the messages after it, and another message
+answered while it was being drawn.
+
 ## 6. Risks
 
 | Risk | Handling |

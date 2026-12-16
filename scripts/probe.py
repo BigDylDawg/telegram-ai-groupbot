@@ -21,6 +21,7 @@ import base64
 import json
 import os
 import random
+import re
 import sys
 import time
 import zlib
@@ -3137,6 +3138,34 @@ class ClaudeProbe:
             f"{run['run']}: ${run['cost_usd']}" for run in runs
         )
 
+    async def check_drawing_browser(self) -> None:
+        """The browser llm/drawing.py draws with is still in the sandbox. Anthropic
+        does not list it among the sandbox's libraries, so nothing promises it."""
+        check = self.add(
+            Check(
+                "anthropic_drawing_browser",
+                "the sandbox has Node's playwright with a Chromium that takes a screenshot",
+                load_bearing=False,
+            )
+        )
+        script = (
+            "cd /tmp && node -e \"const {chromium}=require('playwright');(async()=>{const b="
+            "await chromium.launch();const p=await b.newPage();await p.setContent('<h1>ok</h1>');"
+            "console.log('BYTES',(await p.screenshot()).length);await b.close()})()\""
+        )
+        message, status, error, _ = await self.create(
+            model="claude-haiku-5-5",
+            max_tokens=1000,
+            tools=[{"type": "code_execution_20260521", "name": "code_execution"}],
+            messages=[
+                {"role": "user", "content": f"Run this once, then repeat its output:\n{script}"}
+            ],
+        )
+        said = "" if message is None else "".join(str(block) for block in message.content)
+        check.confirmed = re.search(r"BYTES \d{3,}", said) is not None
+        check.detail = {"status": status, "error": error}
+        check.note = "a screenshot was taken" if check.confirmed else f"none taken: {error}"
+
     async def check_code_execution(self) -> None:
         """Code execution beside the bot's own tools (IDEAS.md "Charts, sums and
         files"). The documentation warns that declaring it beside the newer web
@@ -3891,6 +3920,7 @@ async def main(only: set[str] | None = None) -> int:
                         (claude.check_search_window, "anthropic_search_window"),
                         (claude.check_turn_notes, "anthropic_turn_notes"),
                         (claude.check_code_execution, "anthropic_code_execution"),
+                        (claude.check_drawing_browser, "anthropic_drawing_browser"),
                         (claude.check_search_location, "anthropic_search_location"),
                         (claude.check_fetch_citations, "anthropic_fetch_citations"),
                         (claude.check_cache_diagnostics, "anthropic_cache_diagnostics"),
