@@ -1,0 +1,13 @@
+.git/
+.venv/
+data/
+*.db
+.env
+probe_results.json
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.claude/
+LOCAL_NOTES.md

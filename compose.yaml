@@ -1,0 +1,41 @@
+services:
+  gptbot:
+    build:
+      context: .
+      target: runtime
+    image: gptbot:latest
+    container_name: gptbot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      # Named volume, not a bind mount: the database outlives the container
+      # without depending on host directory permissions lining up.
+      - gptbot-data:/app/data
+    # Long polling makes outbound connections only, so the health port is not
+    # published to the host. The healthcheck runs inside the container, which
+    # is where compose needs it.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          try:
+              with urllib.request.urlopen("http://127.0.0.1:8080/", timeout=5) as r:
+                  sys.exit(0 if r.status == 200 else 1)
+          except Exception:
+              sys.exit(1)
+      interval: 30s
+      timeout: 10s
+      # Migrations and the first Telegram call happen before the server binds.
+      start_period: 40s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  gptbot-data:
