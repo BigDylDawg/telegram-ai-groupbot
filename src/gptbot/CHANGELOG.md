@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.16.7
+
+- If I look something up in our older messages first, I can still draw it, search the web or set a reminder in the same reply. Until now I told you I couldn't.
+
 ## 2026.12.16.6
 
 - When I can't make a picture the usual way, a Claude model now draws one instead. Ask the same way you always have: I answer first, and the picture follows in a minute or three. It is best at cartoons, cards and posters.

@@ -541,14 +541,14 @@ class ClaudeClient:
         tools: Sequence[dict[str, Any]] | None,
         *,
         structured: bool = False,
-        withdraw: bool = False,
+        withdraw: bool | frozenset[str] = False,
     ) -> bool:
         """Whether this request really carries a code execution tool the model can use.
 
         Only then may it carry an uploaded file, which is otherwise a 400, or
-        name a sandbox. Not an answer whose tools were taken back.
+        name a sandbox. Not an answer whose tools were all taken back.
         """
-        if not tools or withdraw or not self.runs_code(model):
+        if not tools or withdraw is True or not self.runs_code(model):
             return False
         return CODE_TOOL_NAME in self.server_tools(
             structured=structured, functions=function_names(tools)
@@ -706,7 +706,7 @@ class ClaudeClient:
         tools: Sequence[dict[str, Any]] | None,
         output_schema: dict[str, Any] | None = None,
         chat_id: int | None = None,
-        withdraw: bool = False,
+        withdraw: bool | frozenset[str] = False,
         container: str | None = None,
     ) -> dict[str, Any]:
         boxed = self._sandboxed(
@@ -752,7 +752,8 @@ class ClaudeClient:
             if withdraw:
                 # After the last user turn and past both breakpoints, so the
                 # request matches the one before it up to the current turn.
-                turns.append(_withdrawal([str(tool["name"]) for tool in params["tools"]]))
+                names = [str(tool["name"]) for tool in params["tools"]]
+                turns.append(_withdrawal([n for n in names if withdraw is True or n in withdraw]))
                 params["betas"] = [*params.get("betas", []), WITHDRAW_BETA]
         if container is not None and boxed:
             # Outside the prompt too: naming it reads the same cache.
@@ -888,7 +889,7 @@ class ClaudeClient:
         output_schema: dict[str, Any] | None = None,
         chat_id: int | None = None,
         written: list[str] | None = None,
-        withdraw: bool = False,
+        withdraw: bool | frozenset[str] = False,
         container: str | None = None,
     ) -> Completion:
         """One buffered turn, resumed after `pause_turn` until it ends.
@@ -901,7 +902,8 @@ class ClaudeClient:
         then fails: the caller deletes them all. `container` names the
         sandbox of an earlier turn to carry on in. `withdraw` sends `tools`
         and takes them back, for an answer that may call none but should read
-        the cache of the request that could (withdraws_tools).
+        the cache of the request that could (withdraws_tools). A set of names
+        takes back only those, and the rest may be called.
         """
         messages, measuring = await self._within_pdf_limit(
             messages, tools, structured=output_schema is not None
@@ -942,7 +944,7 @@ class ClaudeClient:
         last = parts[-1]
         text = _without_leading_selectors(_passages(parts))
         # A withdrawn function cannot run, so a call to one is no answer.
-        calls = () if withdraw else _tool_calls(last)
+        calls = _callable(_tool_calls(last), withdraw)
         files = self._to_send(parts)
         if last.stop_reason == "refusal":
             raise _refusal(last)
@@ -981,7 +983,7 @@ class ClaudeClient:
         tools: Sequence[dict[str, Any]] | None = None,
         chat_id: int | None = None,
         written: list[str] | None = None,
-        withdraw: bool = False,
+        withdraw: bool | frozenset[str] = False,
         container: str | None = None,
     ) -> AsyncIterator[ContentDelta | StreamFinished]:
         """Yield the answer as it arrives, then one StreamFinished.
@@ -1076,7 +1078,7 @@ class ClaudeClient:
         _log_tool_failures(model, parts)
         last = parts[-1]
         # A withdrawn function cannot run, so a call to one is no answer.
-        calls = () if withdraw else _tool_calls(last)
+        calls = _callable(_tool_calls(last), withdraw)
         files = self._to_send(parts)
         if last.stop_reason == "refusal":
             raise _refusal(last)
@@ -1298,6 +1300,13 @@ def _joined_text(content: object) -> str:
         for part in content
         if isinstance(part, dict) and part.get("type") == "text"
     )
+
+
+def _callable(calls: tuple[ToolCall, ...], withdraw: bool | frozenset[str]) -> tuple[ToolCall, ...]:
+    """The calls to functions that were not taken back."""
+    if withdraw is True:
+        return ()
+    return tuple(call for call in calls if not withdraw or call.name not in withdraw)
 
 
 def _withdrawal(names: Sequence[str]) -> dict[str, Any]:

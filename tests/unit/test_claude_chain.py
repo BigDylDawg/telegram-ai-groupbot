@@ -578,8 +578,75 @@ class TestToolsKeptForTheAnswer:
 
         await self.run(chain, streamed=True)
 
-        assert claude.calls[1]["withdraw"]
+        # Only itself is taken back.
+        assert claude.calls[1]["withdraw"] == {"search_history"}
+        assert claude.calls[1]["tools"] == claude.calls[0]["tools"]
         assert "[Chatter]" in claude.calls[1]["messages"][-1]["content"]
+
+    @pytest.mark.parametrize("streamed", [True, False])
+    async def test_a_picture_can_be_asked_for_after_a_history_search(self, streamed: bool) -> None:
+        """2026-12-16: asked to draw "this", it looked up what that was, then had no tools."""
+        look = ToolCall(id="toolu_0", name="search_history", arguments='{"query": "cats"}')
+
+        async def found(_: Any) -> str | None:
+            return "[Earlier in this chat]\nSam: a ginger one\n[End]"
+
+        looks = replace(answer(""), tool_calls=(look,), files=("f1",))
+        claude = FakeClaude(
+            [finished(tool_calls=(look,), files=("f1",))] if streamed else looks,
+            self.asks(streamed),
+            self.says(streamed),
+        )
+        drawn: list[str] = []
+
+        def draw(request: Any) -> Any:
+            drawn.append(request.prompt)
+            return "started"
+
+        chain = (
+            make_chain(claude)
+            .with_images(ImageGeneration(model="img/model"), frozenset(), withheld="funds")
+            .with_history(found, frozenset())
+            .with_drawing(draw)
+        )
+
+        if streamed:
+            end = (await collect(chain.stream(self.LONG)))[-1]
+            assert isinstance(end, StreamFinished) and end.tokens is not None
+            spent = end.tokens.prompt
+        else:
+            end = await chain.complete(self.LONG)
+            spent = end.prompt_tokens
+
+        assert drawn == ["a cat"]
+        # All three requests are billed, and what the first wrote is kept.
+        assert spent == 30 and end.files == ("f1",)
+        asked, looked, answered = claude.calls
+        assert [c["withdraw"] for c in claude.calls] == [False, {"search_history"}, True]
+        assert asked["tools"] == looked["tools"] == answered["tools"]
+        assert asked["messages"][:-1] == looked["messages"][:-1] == answered["messages"][:-1]
+        # What was found is still there for the answer.
+        assert "a ginger one" in answered["messages"][-1]["content"]
+
+    @pytest.mark.parametrize("streamed", [True, False])
+    async def test_a_refused_part_withdrawal_still_offers_the_rest(self, streamed: bool) -> None:
+        look = ToolCall(id="toolu_0", name="search_history", arguments='{"query": "cats"}')
+
+        async def found(_: Any) -> str | None:
+            return None
+
+        claude = FakeClaude(
+            [finished(tool_calls=(look,))] if streamed else replace(answer(""), tool_calls=(look,)),
+            LLMBadRequest("no tool_removal"),
+            self.says(streamed, "A cat."),
+        )
+        chain = self.drawing(claude).with_history(found, frozenset())
+
+        assert await self.run(chain, streamed=streamed) == "A cat."
+
+        last = claude.calls[-1]
+        assert last["withdraw"] is False
+        assert [t["function"]["name"] for t in last["tools"]] == [IMAGE_TOOL_NAME]
 
 
 class TestFilesFromCode:

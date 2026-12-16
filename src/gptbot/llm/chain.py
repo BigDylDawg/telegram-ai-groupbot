@@ -225,6 +225,9 @@ class _ToolOutcome:
     image: GeneratedImage | None = None
     # Set when the entry that called the function can be sent _Kept.
     kept: _Kept | None = None
+    # The function that was only a look-up, so the model may still call one of
+    # the others. None when the answer comes next.
+    looked_up: str | None = None
 
 
 class ModelChain:
@@ -259,6 +262,7 @@ class ModelChain:
         changelog: ChangelogReader | None = None,
         workspace: str | None = None,
         drawer: Drawer | None = None,
+        used: frozenset[str] = frozenset(),
     ) -> None:
         if not chain:
             raise ValueError("chain must not be empty")
@@ -330,6 +334,9 @@ class ModelChain:
         # Starts a drawing by code when the image model cannot be paid for, on a
         # view from with_drawing (llm/drawing.py, Phase 45).
         self._drawer = drawer
+        # Functions this turn has already run, so offers no more: history
+        # search, on the view that goes on after it (_having_used).
+        self._used = used
 
     @property
     def primary(self) -> str:
@@ -687,6 +694,7 @@ class ModelChain:
         changelog: ChangelogReader | None = None,
         workspace: str | None = None,
         drawer: Drawer | None = None,
+        used: frozenset[str] | None = None,
     ) -> ModelChain:
         """A sibling over `chain`, sharing the client and carrying every setting.
 
@@ -723,17 +731,12 @@ class ModelChain:
             changelog=changelog if changelog is not None else self._changelog,
             workspace=workspace if workspace is not None else self._workspace,
             drawer=drawer if drawer is not None else self._drawer,
+            used=used if used is not None else self._used,
         )
 
     @property
     def _offers_tools(self) -> bool:
-        return (
-            self._search is not None
-            or self._images is not None
-            or self._history is not None
-            or self._reminders is not None
-            or self._changelog is not None
-        )
+        return bool(self._offered_names())
 
     @property
     def offers_tools(self) -> bool:
@@ -752,13 +755,21 @@ class ModelChain:
         """
         return self._search is not None or self._images is not None or self._history is not None
 
-    def _tools_for(self, models: list[str], *, active: bool) -> list[dict[str, Any]] | None:
+    def _having_used(self, name: str) -> ModelChain:
+        """A view for the rest of a turn that has run the function `name`: it is offered no more."""
+        return self._derive(self._chain, used=self._used | {name})
+
+    def _tools_for(
+        self, models: list[str], *, active: bool, whole: bool = False
+    ) -> list[dict[str, Any]] | None:
         """The functions for an attempt over `models`, or None if none are offered.
 
         Search first, then pictures, always in that order: the list rides at
         the front of the request, so a shifting order would miss the cache.
         A Claude entry always counts as able to call them: the catalogue that
-        says which models can is OpenRouter's, and does not list it.
+        says which models can is OpenRouter's, and does not list it. `whole`
+        includes those the turn has used, for a request that must match the
+        one before it and take them back.
         """
         if not active or not self._offers_tools:
             return None
@@ -776,7 +787,9 @@ class ModelChain:
         if self._reminders is not None:
             # Last of all, for the same reason (Phase 33).
             tools.append(REMINDER_TOOL)
-        return tools
+        if whole:
+            return tools
+        return [tool for tool in tools if tool["function"]["name"] not in self._used]
 
     async def complete(
         self, messages: list[Message], *, output_schema: dict[str, Any] | None = None
@@ -792,8 +805,21 @@ class ModelChain:
         (structured output), for the chime check. An OpenRouter attempt is sent
         as before and its answer read the old way.
         """
+        return await self._complete_turn(messages, output_schema=output_schema)
+
+    async def _complete_turn(
+        self,
+        messages: list[Message],
+        *,
+        output_schema: dict[str, Any] | None = None,
+        kept: _Kept | None = None,
+    ) -> Completion:
+        """One request offering the functions, what it asked for, and the answer after it.
+
+        `kept` is set when this is the rest of a turn that looked something up.
+        """
         first = await self._complete_attempts(
-            messages, offer_tools=self._offers_tools, output_schema=output_schema
+            messages, offer_tools=self._offers_tools, output_schema=output_schema, kept=kept
         )
         if self._offers_tools:
             call = self._textual_call(
@@ -812,18 +838,22 @@ class ModelChain:
         if outcome is None:
             return first
 
-        answer = await self._complete_attempts(
-            outcome.messages, offer_tools=False, kept=outcome.kept
-        )
+        rest = self._having_used(outcome.looked_up) if outcome.looked_up else None
+        if rest is not None and rest._offers_tools:
+            answer = await rest._complete_turn(outcome.messages, kept=outcome.kept)
+        else:
+            answer = await self._complete_attempts(
+                outcome.messages, offer_tools=False, kept=outcome.kept
+            )
         # The first response can run code before it calls the bot's tool, and
         # that code's files are part of the turn as much as the answer's.
         answer = replace(
             answer,
-            image=outcome.image,
+            image=outcome.image or answer.image,
             files=first.files + answer.files,
             workspace=answer.workspace or first.workspace,
         )
-        citations = outcome.citations
+        citations = outcome.citations or (answer.citations if outcome.looked_up else ())
         extra = combined_usage(first.tokens, outcome.spent)
         if extra is None:
             return replace(answer, citations=tuple(citations))
@@ -1079,19 +1109,27 @@ class ModelChain:
         turn. When it asks for one instead, nothing has reached the user yet:
         the bot runs the searches (up to three, at once) or draws the picture
         as requests of their own, then asks again with a note in the current
-        turn and no tool it can use, so the second answer cannot ask again. After
+        turn and no tool it can use, so the second answer cannot ask again. A
+        history search is the exception: the others are still offered once. After
         a search that answer carries only the newest history. A picture is yielded as
         ImageReady the moment it exists, before that answer starts. A failed
         search or picture is still answered, and the model is told to say so.
         The final event carries the whole turn's chat usage, so the budget
         counts every chat request; a picture's cost rides on the picture.
         """
+        async for event in self._stream_turn(messages):
+            yield event
+
+    async def _stream_turn(
+        self, messages: list[Message], *, kept: _Kept | None = None
+    ) -> AsyncIterator[ContentDelta | ImageReady | StreamFinished]:
+        """As _complete_turn, streamed."""
         offered = self._offers_tools
         first: StreamFinished | None = None
         # Claude may write a line before calling a tool (OpenRouter's models
         # measured none), and it is on screen before the call is known.
         said_first = False
-        async for event in self._stream_attempts(messages, offer_tools=offered):
+        async for event in self._stream_attempts(messages, offer_tools=offered, kept=kept):
             if isinstance(event, StreamFinished):
                 first = event
             else:
@@ -1118,20 +1156,25 @@ class ModelChain:
             # rather than running on from the line before the call.
             yield ContentDelta("\n\n")
         prior = combined_usage(first.tokens, outcome.spent)
-        async for event in self._stream_attempts(
-            outcome.messages, offer_tools=False, kept=outcome.kept
-        ):
-            if isinstance(event, StreamFinished):
+        rest = self._having_used(outcome.looked_up) if outcome.looked_up else None
+        following: AsyncIterator[ContentDelta | ImageReady | StreamFinished] = (
+            rest._stream_turn(outcome.messages, kept=outcome.kept)
+            if rest is not None and rest._offers_tools
+            else self._stream_attempts(outcome.messages, offer_tools=False, kept=outcome.kept)
+        )
+        async for later in following:
+            if isinstance(later, StreamFinished):
                 # As in complete(): code run before the call wrote files too.
                 yield replace(
-                    event,
-                    prior=prior,
-                    citations=outcome.citations,
-                    files=first.files + event.files,
-                    workspace=event.workspace or first.workspace,
+                    later,
+                    # The rest of a turn that looked something up has its own.
+                    prior=combined_usage(prior, later.prior),
+                    citations=outcome.citations or (later.citations if outcome.looked_up else ()),
+                    files=first.files + later.files,
+                    workspace=later.workspace or first.workspace,
                 )
             else:
-                yield event
+                yield later
 
     async def _stream_attempts(
         self, messages: list[Message], *, offer_tools: bool, kept: _Kept | None = None
@@ -1473,10 +1516,10 @@ class ModelChain:
         kept: _Kept | None = None,
     ) -> Completion:
         began = time.monotonic()
-        withdraw = self._keeps(kept, models)
+        withdraw = self._withdrawn(kept, models, tools)
         sent = tools
-        if kept is not None and withdraw:
-            messages, sent = kept.messages, self._tools_for(models, active=True)
+        if kept is not None and withdraw is not False:
+            messages, sent = kept.messages, self._tools_for(models, active=True, whole=True)
         messages = self._shown_to(models, messages)
         budget = self._budget_for(models, budget)
         if is_claude(models[0]):
@@ -1519,7 +1562,7 @@ class ModelChain:
             cache_write_tokens=completion.cache_write_tokens,
             budget=budget,
             tools=self._offered(models, tools, structured=output_schema is not None),
-            tools_withdrawn=withdraw,
+            tools_withdrawn=withdraw is not False,
             web_searches=completion.web_searches,
             finish_reason=completion.finish_reason,
         )
@@ -1560,9 +1603,10 @@ class ModelChain:
         kept: _Kept | None = None,
     ) -> AsyncIterator[ContentDelta | StreamFinished]:
         """One streamed request, through whichever API the attempt's models belong to."""
-        withdraw = self._keeps(kept, models)
-        if kept is not None and withdraw:
-            messages, tools = kept.messages, self._tools_for(models, active=True)
+        withdraw = self._withdrawn(kept, models, tools)
+        if kept is not None and withdraw is not False:
+            messages = kept.messages
+            tools = self._tools_for(models, active=True, whole=True)
         messages = self._shown_to(models, messages)
         budget = self._budget_for(models, budget)
         if is_claude(models[0]):
@@ -1795,7 +1839,7 @@ class ModelChain:
             offered.add(CHANGELOG_TOOL_NAME)
         if self._reminders is not None:
             offered.add(REMINDER_TOOL_NAME)
-        return offered
+        return offered - self._used
 
     def _wanted_calls(self, calls: Sequence[ToolCall]) -> list[ToolCall]:
         """The calls this turn acts on: one function, whichever the model called first.
@@ -1888,6 +1932,18 @@ class ModelChain:
         """Whether an attempt over `models` is sent `kept`: only its own entry, alone."""
         return kept is not None and models == [kept.model]
 
+    def _withdrawn(
+        self, kept: _Kept | None, models: list[str], tools: list[dict[str, Any]] | None
+    ) -> bool | frozenset[str]:
+        """What an attempt takes back of the tool list it is sent for the cache.
+
+        Nothing (False) unless it is `kept`'s own. Every tool (True) for an
+        answer, offered none; only those already used while the rest are.
+        """
+        if not self._keeps(kept, models):
+            return False
+        return True if tools is None else self._used
+
     def _without_kept(self, kept: _Kept | None, models: list[str], exc: LLMError) -> _Kept | None:
         """What is left of `kept` after an attempt over `models` failed: None if it was sent."""
         if not self._keeps(kept, models):
@@ -1939,6 +1995,10 @@ class ModelChain:
         what lies before the window, so cutting the window too would leave the
         rows in between in neither, and the model asked because it lacked
         context. A malformed request is answered as one that found nothing.
+
+        Nor the turn's one function, since 2026-12-16 (`looked_up`): asked to
+        draw "this", the model looked up what "this" was, was then offered
+        nothing, and told the chat it could not draw.
         """
         request = history_request(calls)
         found: str | None = None
@@ -1963,6 +2023,7 @@ class ModelChain:
         return _ToolOutcome(
             messages=with_results(messages, block),
             kept=self._kept(messages, block, model, lean=False),
+            looked_up=HISTORY_TOOL_NAME,
         )
 
     async def _set_reminder(

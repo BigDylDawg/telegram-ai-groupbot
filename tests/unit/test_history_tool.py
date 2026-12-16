@@ -149,7 +149,8 @@ class TestTheRoundTrip:
         turn = last_turn(route.calls[1])["content"]
         assert "the kites won" in turn
         assert 'searched earlier messages in this chat for "kite war" from 01 Oct 2026' in turn
-        assert "tools" not in body_of(route.calls[1])
+        # The others are still offered, and it cannot search again.
+        assert body_of(route.calls[1])["tools"] == [SEARCH_TOOL]
 
     @respx.mock
     async def test_nothing_found_is_said(self) -> None:

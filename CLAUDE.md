@@ -727,7 +727,8 @@ If a change makes one of these tests fail, the change is wrong.
   `chain._Kept`). Tools lead the cached prefix, so an answer sent with none
   read nothing. The Claude entry that called the function is now sent the same
   tools and the whole window again, with a closing system message of
-  `tool_removal` blocks naming every tool, server tools included (beta
+  `tool_removal` blocks naming every tool, server tools included, or only
+  `search_history` after a history search (beta
   `inline-tools-2026-09-15`). Live through the chain over 16,000 tokens it read
   every token the asking request had written and wrote none, photo turns
   included ($0.0055 on Opus 5.5, $0.0065 on Fable 5.2). Side by side over
@@ -826,7 +827,8 @@ If a change makes one of these tests fail, the change is wrong.
   the answer is asked for with a note on the current turn and no tool, as
   search does, and as lean (`ModelChain._lean`: the newest
   `LLM_TOOL_ANSWER_HISTORY_TOKENS` of history, no recall or chatter), made or
-  not, since it is a line about a picture. One function per turn, the first
+  not, since it is a line about a picture. One function per turn (a history
+  search is a look-up and does not count, Phase 22 below), the first
   called, except that a `set_reminder` call wins over the rest (Phase 33). Past
   `LLM_IMAGE_DAILY_CAP` (per chat, per UTC day, counted from `usage` rows of
   kind `image`) or the budget the function stays offered and nothing is drawn:
@@ -1465,6 +1467,16 @@ If a change makes one of these tests fail, the change is wrong.
   composed after the turn (`handlers/chat.py::_with_history`) because it is
   bound to where the window starts: it finds only what lies before it, so its
   answer is never lean (cutting the window too would leave rows in neither).
+  **It is a look-up, not the turn's one function** (2026-12-16,
+  `_ToolOutcome.looked_up`, `ModelChain._having_used`): the request after it
+  still offers every other function, and after one of those comes the answer
+  with none, so a turn is three requests at most and never searches history
+  twice. Until then it was offered nothing, so asked to draw "this", the model
+  looked up what "this" was and then told the chat it could not draw. On a
+  Claude entry with `_Kept` the tool list goes whole and only `search_history`
+  is taken back: probed on Opus 5.5 and Fable 5.2, 19,300 tokens read, none
+  written, and the picture asked for each time. OpenRouter is sent the shorter
+  list, covered by tests only.
   It runs `db/recall.search` (stems, opt-outs, and since Phase 22 a period of
   days, or a period alone for its newest exchanges) and the found block rides
   the turn with its own lead-in, as web results do. Probed on carbon

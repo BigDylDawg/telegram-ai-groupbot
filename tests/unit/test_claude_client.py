@@ -42,6 +42,7 @@ from gptbot.llm.errors import (
     LLMRateLimited,
     LLMRefused,
 )
+from gptbot.llm.history import HISTORY_TOOL
 from gptbot.llm.image import IMAGE_TOOL
 from gptbot.llm.search import SEARCH_TOOL
 from gptbot.llm.stream import ContentDelta, StreamFinished
@@ -1390,6 +1391,33 @@ class TestWithdrawnTools:
                 await collect(client.stream(HEAD, self.TURNS, **options))
             else:
                 await client.complete(HEAD, self.TURNS, **options)
+
+    @pytest.mark.parametrize("streamed", [True, False])
+    async def test_one_tool_taken_back_leaves_the_rest_callable(self, streamed: bool) -> None:
+        calls = [
+            {"type": "tool_use", "id": f"toolu_{name}", "name": name, "input": {"prompt": "a"}}
+            for name in ("search_history", "generate_image")
+        ]
+        server = Server(message(calls, stop_reason="tool_use"))
+        client = client_for(server, code_execution=True)
+        options: dict[str, Any] = {
+            "max_tokens": 600,
+            "effort": "low",
+            "tools": [SEARCH_TOOL, HISTORY_TOOL],
+            "withdraw": frozenset({"search_history"}),
+            "container": "cont_1",
+        }
+        if streamed:
+            answer = (await collect(client.stream(HEAD, self.TURNS, **options)))[-1]
+        else:
+            answer = await client.complete(HEAD, self.TURNS, **options)
+
+        assert [call.name for call in answer.tool_calls] == ["generate_image"]
+        sent = server.requests[0]
+        closing = sent["messages"][-1]["content"]
+        assert [block["tool"]["name"] for block in closing] == ["search_history"]
+        # The code tool is still there, so the sandbox may be named.
+        assert sent["container"] == "cont_1"
 
     def test_only_models_that_take_it(self) -> None:
         assert withdraws_tools("anthropic:claude-fable-5-2")
