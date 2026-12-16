@@ -116,7 +116,7 @@ Send a message and the bot answers. No command needed.
 The bot remembers the recent conversation in each chat, so you can ask a
 follow-up without repeating yourself. Reply to a message to point at it
 directly: whatever you quote is used as context, and a photo, PDF or text file
-is read, whoever posted it. What is said to the bot is
+is read, whoever posted it. An album of photos is read whole. What is said to the bot is
 deleted after {days} days, and /reset deletes a chat's at once.{notes}
 
 Anything you /remember stays until someone deletes it, and /reset does not
@@ -281,6 +281,7 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if isinstance(claude, ClaudeClient):
         # Or the next ping would send the conversation just cleared (Phase 44).
         claude.forget_chat(message.chat_id)
+    chat_handler.albums_of(context.application.bot_data).forget_chat(message.chat_id)
 
     log.info("history_cleared", chat_id=message.chat_id, removed=removed, notes=noted)
     await reply(

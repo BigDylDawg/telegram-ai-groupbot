@@ -33,6 +33,7 @@ from gptbot.core.identity import RoleCache
 from gptbot.core.ratelimit import RateLimiter
 from gptbot.core.traffic import CLOSE_MARGIN, TrafficCounter
 from gptbot.db import preferences, traffic
+from gptbot.db.failed_spend import FailedSpend
 from gptbot.db.migrate import upgrade_to_head
 from gptbot.db.session import Database
 from gptbot.handlers import (
@@ -146,6 +147,7 @@ async def set_menus(application: Application) -> None:  # type: ignore[type-arg]
 
 
 DB_URL_KEY = "database_url"
+FAILED_SPEND_KEY = "failed_spend"
 HEALTH_KEY = "health_server"
 HEALTH_STATE_KEY = "health_state"
 
@@ -379,6 +381,10 @@ async def _close_resources(application: Application) -> None:  # type: ignore[ty
     # already quiet long enough is a lull now or never.
     await _write_traffic(application.bot_data, margin=dt.timedelta(0))
 
+    failed_spend = application.bot_data.get(FAILED_SPEND_KEY)
+    if isinstance(failed_spend, FailedSpend):
+        await failed_spend.drain()
+
     database = application.bot_data.get(chat.DB_KEY)
     if isinstance(database, Database):
         await database.aclose()
@@ -492,6 +498,8 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
     # chain. Off unless LLM_PREFER_FLEX: then nothing is read or sent.
     flex = FlexRoutes(enabled=settings.llm_prefer_flex)
     application.bot_data[chat.FLEX_KEY] = flex
+    failed_spend = FailedSpend(application.bot_data[chat.DB_KEY])
+    application.bot_data[FAILED_SPEND_KEY] = failed_spend
     chain = ModelChain(
         client,
         chain=settings.model_chain,
@@ -502,6 +510,7 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
         claude_max_tokens=settings.llm_claude_max_tokens,
         answer_history_tokens=settings.llm_tool_answer_history_tokens,
         flex=flex,
+        spend=failed_spend,
     )
     application.bot_data[chat.CHAIN_KEY] = chain
     if settings.chime_check_model:

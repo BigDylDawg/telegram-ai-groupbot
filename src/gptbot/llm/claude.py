@@ -53,7 +53,9 @@ from anthropic.types.beta import (
     BetaCodeExecutionToolResultBlock,
     BetaCodeExecutionToolResultError,
     BetaFallbackBlock,
+    BetaFallbackMessageIterationUsage,
     BetaMessage,
+    BetaMessageIterationUsage,
     BetaRawContentBlockDeltaEvent,
     BetaRawContentBlockStartEvent,
     BetaServerToolUseBlock,
@@ -71,6 +73,7 @@ from anthropic.types.beta import (
 )
 
 from gptbot.llm import drawing, pdf_links, warming
+from gptbot.llm.billed import with_bill
 from gptbot.llm.changelog import CHANGELOG_TOOL_NAME
 from gptbot.llm.claude_models import ClaudeModel, from_listing
 from gptbot.llm.client import Completion, Message
@@ -97,6 +100,10 @@ log = get_logger(__name__)
 PROVIDER = "anthropic"
 
 FALLBACKS_BETA = "server-side-fallback-2026-07-01"
+# A refusal before any output is charged only in these categories, and one after
+# some always is ("How refusals are billed", read 2026-12-16, which says the
+# list may change). Getting one wrong misstates /stats, never the bill.
+BILLED_REFUSALS = frozenset({"bio", "frontier_llm", "reasoning_extraction"})
 # Lets a request take its tools back with a closing system message, leaving the
 # tool list, which leads the cached prefix, as it was. The answer after one of
 # the bot's own functions is sent that way (ModelChain, _ToolOutcome.kept).
@@ -297,7 +304,9 @@ _REGAIN = re.compile(r"(\d{4}-\d{2}-\d{2}) at (\d{2}):(\d{2}) UTC")
 _CREDIT_GONE = ("credit balance is too low", "reached your specified")
 
 
-def claude_cost(model: str, usage: BetaUsage) -> float | None:
+def claude_cost(
+    model: str, usage: BetaUsage | BetaMessageIterationUsage | BetaFallbackMessageIterationUsage
+) -> float | None:
     """A response's price from CLAUDE_PRICES, or None for a model not in it.
 
     Cache writes are priced by lifetime from the usage's own breakdown. Any
@@ -947,11 +956,11 @@ class ClaudeClient:
         calls = _callable(_tool_calls(last), withdraw)
         files = self._to_send(parts)
         if last.stop_reason == "refusal":
-            raise _refusal(last)
+            raise _billed(_refusal(last), last, parts, measuring)
         if not text and not calls and not files:
             # A file with no words is an answer: retried, the code would run
             # again, and no model past this one can make the file at all.
-            raise _empty(last, parts)
+            raise _billed(_empty(last, parts), last, parts, measuring)
         usage = _usage(parts, extra=measuring)
         return Completion(
             text=text,
@@ -1081,10 +1090,10 @@ class ClaudeClient:
         calls = _callable(_tool_calls(last), withdraw)
         files = self._to_send(parts)
         if last.stop_reason == "refusal":
-            raise _refusal(last)
+            raise _billed(_refusal(last), last, parts, measuring)
         if not shown and not calls and not files:
             # As in complete(): a file with no words is an answer.
-            raise _empty(last, parts)
+            raise _billed(_empty(last, parts), last, parts, measuring)
         yield StreamFinished(
             model=claude_entry(last.model),
             provider=PROVIDER,
@@ -1606,8 +1615,8 @@ def _log_tool_failures(model: str, parts: Sequence[BetaMessage]) -> None:
         )
 
 
-def _searches(usage: BetaUsage) -> int:
-    server = usage.server_tool_use
+def _searches(usage: object) -> int:
+    server = getattr(usage, "server_tool_use", None)
     return int(getattr(server, "web_search_requests", 0) or 0) if server is not None else 0
 
 
@@ -1622,7 +1631,8 @@ def _usage(parts: Sequence[BetaMessage], *, extra: float = 0.0) -> dict[str, Any
     Prompt tokens count cache writes and reads as well as fresh input, as
     OpenRouter's do. Cost is None if any part was of a model not priced,
     rather than a total that silently leaves it out. `extra` is what
-    measuring a linked PDF cost before the turn.
+    measuring a linked PDF cost before the turn. A model that declined before
+    another took over adds its cost and no tokens: those are the other's.
     """
     prompt = completion = thinking = cached = written = searches = 0
     cost: float | None = extra
@@ -1638,8 +1648,9 @@ def _usage(parts: Sequence[BetaMessage], *, extra: float = 0.0) -> dict[str, Any
         cached += usage.cache_read_input_tokens or 0
         written += usage.cache_creation_input_tokens or 0
         searches += _searches(usage)
-        priced = claude_cost(part.model, usage)
-        cost = None if cost is None or priced is None else cost + priced
+        priced = 0.0 if _unbilled(part) else claude_cost(part.model, usage)
+        declined = _declined_cost(part)
+        cost = None if cost is None or priced is None else cost + priced + declined
     return {
         "prompt_tokens": prompt,
         "completion_tokens": completion,
@@ -1648,6 +1659,52 @@ def _usage(parts: Sequence[BetaMessage], *, extra: float = 0.0) -> dict[str, Any
         "cost": cost,
         "server_tool_use": {"web_search_requests": searches},
     }
+
+
+def _unbilled(message: BetaMessage) -> bool:
+    """Whether a response is a refusal nothing was charged for."""
+    return (
+        message.stop_reason == "refusal"
+        and not message.usage.output_tokens
+        and getattr(message.stop_details, "category", None) not in BILLED_REFUSALS
+    )
+
+
+def _declined_cost(message: BetaMessage) -> float:
+    """What the models that declined this reply, before the one that gave it, cost.
+
+    The response's own usage is the answering attempt's alone. `iterations`
+    holds every attempt, and one by another model is a decline, since a hop's
+    own entries all name its model. One that had written nothing is charged
+    only in some categories, which the reply's `fallback` block names.
+    """
+    categories = {
+        claude_model_id(block.from_.model): block.trigger.category
+        for block in message.content
+        if isinstance(block, BetaFallbackBlock)
+    }
+    serving = claude_model_id(message.model)
+    total = 0.0
+    for attempt in message.usage.iterations or []:
+        if not isinstance(attempt, BetaMessageIterationUsage | BetaFallbackMessageIterationUsage):
+            continue
+        model = attempt.model
+        if model is None or claude_model_id(model) == serving:
+            continue
+        category = categories.get(claude_model_id(model))
+        if not attempt.output_tokens and category not in BILLED_REFUSALS:
+            continue
+        cost = claude_cost(model, attempt) or 0.0
+        log.info("claude_decline_billed", model=model, category=category, cost_usd=cost)
+        total += cost
+    return total
+
+
+def _billed[E: LLMError](
+    exc: E, last: BetaMessage, parts: Sequence[BetaMessage], extra: float
+) -> E:
+    """`exc` carrying what the request that failed cost."""
+    return with_bill(exc, claude_entry(last.model), PROVIDER, _usage(parts, extra=extra))
 
 
 def _refusal(message: BetaMessage) -> LLMRefused:

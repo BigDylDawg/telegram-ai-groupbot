@@ -127,6 +127,7 @@ class TestIgnoredGroupMessagesAreObservable:
         log_module.configure(level="DEBUG")
 
         context = MagicMock()
+        context.application.bot_data = {}
         context.bot.id = BOT_ID
         context.bot.username = BOT_NAME
         context.bot.send_chat_action = AsyncMock()
@@ -165,6 +166,7 @@ class TestIgnoredAttachmentsAreVisible:
         monkeypatch.setattr(chat_handler, "log", recorder)
 
         context = MagicMock()
+        context.application.bot_data = {}
         context.bot.id = BOT_ID
         context.bot.username = BOT_NAME
         context.bot.send_chat_action = AsyncMock()

@@ -37,6 +37,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from gptbot.llm import drawing, generations
+from gptbot.llm.billed import Billed, SpendSink
 from gptbot.llm.budget import clamp, widen
 from gptbot.llm.changelog import (
     CHANGELOG_TOOL,
@@ -263,6 +264,7 @@ class ModelChain:
         workspace: str | None = None,
         drawer: Drawer | None = None,
         used: frozenset[str] = frozenset(),
+        spend: SpendSink | None = None,
     ) -> None:
         if not chain:
             raise ValueError("chain must not be empty")
@@ -337,6 +339,9 @@ class ModelChain:
         # Functions this turn has already run, so offers no more: history
         # search, on the view that goes on after it (_having_used).
         self._used = used
+        # Told what each attempt that gave no answer cost (llm/billed.py).
+        # Shared by every view, like the walls.
+        self._spend = spend
 
     @property
     def primary(self) -> str:
@@ -495,6 +500,7 @@ class ModelChain:
             credit=self._credit,
             funds=self._funds,
             flex=self._flex,
+            spend=self._spend,
         )
 
     def with_search(self, search: WebSearch, tool_capable: frozenset[str]) -> ModelChain:
@@ -732,6 +738,7 @@ class ModelChain:
             workspace=workspace if workspace is not None else self._workspace,
             drawer=drawer if drawer is not None else self._drawer,
             used=used if used is not None else self._used,
+            spend=self._spend,
         )
 
     @property
@@ -839,12 +846,16 @@ class ModelChain:
             return first
 
         rest = self._having_used(outcome.looked_up) if outcome.looked_up else None
-        if rest is not None and rest._offers_tools:
-            answer = await rest._complete_turn(outcome.messages, kept=outcome.kept)
-        else:
-            answer = await self._complete_attempts(
-                outcome.messages, offer_tools=False, kept=outcome.kept
-            )
+        try:
+            if rest is not None and rest._offers_tools:
+                answer = await rest._complete_turn(outcome.messages, kept=outcome.kept)
+            else:
+                answer = await self._complete_attempts(
+                    outcome.messages, offer_tools=False, kept=outcome.kept
+                )
+        except LLMError:
+            self._unanswered(first.model, first.provider, first.tokens, outcome.spent)
+            raise
         # The first response can run code before it calls the bot's tool, and
         # that code's files are part of the turn as much as the answer's.
         answer = replace(
@@ -1162,19 +1173,24 @@ class ModelChain:
             if rest is not None and rest._offers_tools
             else self._stream_attempts(outcome.messages, offer_tools=False, kept=outcome.kept)
         )
-        async for later in following:
-            if isinstance(later, StreamFinished):
-                # As in complete(): code run before the call wrote files too.
-                yield replace(
-                    later,
-                    # The rest of a turn that looked something up has its own.
-                    prior=combined_usage(prior, later.prior),
-                    citations=outcome.citations or (later.citations if outcome.looked_up else ()),
-                    files=first.files + later.files,
-                    workspace=later.workspace or first.workspace,
-                )
-            else:
-                yield later
+        try:
+            async for later in following:
+                if isinstance(later, StreamFinished):
+                    # As in complete(): code run before the call wrote files too.
+                    yield replace(
+                        later,
+                        # The rest of a turn that looked something up has its own.
+                        prior=combined_usage(prior, later.prior),
+                        citations=outcome.citations
+                        or (later.citations if outcome.looked_up else ()),
+                        files=first.files + later.files,
+                        workspace=later.workspace or first.workspace,
+                    )
+                else:
+                    yield later
+        except LLMError:
+            self._unanswered(first.model, first.provider, first.tokens, outcome.spent)
+            raise
 
     async def _stream_attempts(
         self, messages: list[Message], *, offer_tools: bool, kept: _Kept | None = None
@@ -1515,6 +1531,32 @@ class ModelChain:
         output_schema: dict[str, Any] | None = None,
         kept: _Kept | None = None,
     ) -> Completion:
+        """One buffered request, reporting what it was billed if it gave no answer."""
+        try:
+            return await self._call_once(
+                models,
+                messages,
+                budget,
+                stage=stage,
+                tools=tools,
+                output_schema=output_schema,
+                kept=kept,
+            )
+        except LLMError as exc:
+            self._note_billed(exc)
+            raise
+
+    async def _call_once(
+        self,
+        models: list[str],
+        messages: list[Message],
+        budget: int,
+        *,
+        stage: str,
+        tools: list[dict[str, Any]] | None = None,
+        output_schema: dict[str, Any] | None = None,
+        kept: _Kept | None = None,
+    ) -> Completion:
         began = time.monotonic()
         withdraw = self._withdrawn(kept, models, tools)
         sent = tools
@@ -1569,6 +1611,31 @@ class ModelChain:
         self._look_up(models, messages, completion.generation_id, completion.provider, None)
         return completion
 
+    def _note_billed(self, exc: LLMError) -> None:
+        """Report what an attempt that gave no answer was billed, if it was."""
+        if exc.billed is None or exc.billed.tokens.cost == 0:
+            return
+        log.info(
+            "unanswered_billed",
+            model=exc.billed.model,
+            failure=type(exc).__name__,
+            completion_tokens=exc.billed.tokens.completion,
+            cost_usd=exc.billed.tokens.cost,
+        )
+        if self._spend is not None:
+            self._spend(self._chat_id, exc.billed)
+
+    def _unanswered(
+        self, model: str | None, provider: str | None, *spent: TokenUsage | None
+    ) -> None:
+        """The same for a request that asked for a function, when the answer after it failed."""
+        tokens = combined_usage(*spent)
+        if tokens is None:
+            return
+        failed = LLMError("the answer after a function failed")
+        failed.billed = Billed(model or self.primary, tokens, provider)
+        self._note_billed(failed)
+
     def _look_up(
         self,
         models: list[str],
@@ -1594,7 +1661,23 @@ class ModelChain:
                 first_text_ms=first_text_ms,
             )
 
-    def _open_stream(
+    async def _open_stream(
+        self,
+        models: list[str],
+        messages: list[Message],
+        budget: int,
+        tools: list[dict[str, Any]] | None,
+        kept: _Kept | None = None,
+    ) -> AsyncIterator[ContentDelta | StreamFinished]:
+        """One streamed request, reporting what it was billed if it gave no answer."""
+        try:
+            async for event in self._open_once(models, messages, budget, tools, kept):
+                yield event
+        except LLMError as exc:
+            self._note_billed(exc)
+            raise
+
+    def _open_once(
         self,
         models: list[str],
         messages: list[Message],

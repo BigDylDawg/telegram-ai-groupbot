@@ -22,7 +22,7 @@ from gptbot.core.reply import reply
 from gptbot.db import birthdays, chatter, memories, notes, quotes, rsvps, workspaces
 from gptbot.db.models import Memory
 from gptbot.db.session import Database
-from gptbot.handlers.chat import DB_KEY
+from gptbot.handlers.chat import DB_KEY, albums_of
 from gptbot.handlers.commands import keep_days, owner_or_role
 from gptbot.log import get_logger
 
@@ -188,6 +188,7 @@ async def forget_me(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         born = await birthdays.remove(db, message.chat_id, user_id)
         # And the sandboxes holding files of theirs (Phase 43).
         boxes = await workspaces.forget_person(db, message.chat_id, user_id)
+    albums_of(context.application.bot_data).forget_person(message.chat_id, user_id)
     log.info(
         "memories_forgotten",
         chat_id=message.chat_id,

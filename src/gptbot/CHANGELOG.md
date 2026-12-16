@@ -10,6 +10,11 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.16.8
+
+- Send me an album and I look at every photo in it, and answer once. Until now I saw one photo, or answered each by itself.
+- Reply to one photo of an album you sent me in the last day and I can see the others too.
+
 ## 2026.12.16.7
 
 - If I look something up in our older messages first, I can still draw it, search the web or set a reminder in the same reply. Until now I told you I couldn't.

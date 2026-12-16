@@ -3755,6 +3755,29 @@ Acceptance: `tests/unit/test_drawing.py`. Live on Opus and Fable: one picture
 for one request, none repeated on the messages after it, and another message
 answered while it was being drawn.
 
+### 5.32 Phase 46: whole photo albums, and spend with no answer
+
+**Done 2026-12-16** (`core/albums.py`; `llm/billed.py`, `db/failed_spend.py`).
+No migration and no setting.
+
+*Albums.* A captioned album in a group was answered from one photo, and one in
+a direct chat got a reply per photo. Each photo is an update of its own, and
+the rest are already waiting in the bot's queue while the first is handled, so
+they are read there. Buffering each part and answering from a timer was the
+other way, and would have left the turn outside the one-at-a-time handling,
+the error handler and the rate limit. Labels before each photo follow
+Anthropic's vision guide.
+
+Left to the owner: a reply to an album nobody sent to the bot still opens one
+photo. Opening the rest means remembering photos that were not addressed to it.
+
+*Spend.* A usage row came only from an answer. In two weeks of saved logs two
+Claude replies spent their whole budget thinking, and neither was in any total.
+
+Acceptance: `tests/unit/test_albums.py`, `tests/unit/test_failed_spend.py`. Live
+on Opus and Fable with four invented photos: one reply, and a reply to the
+second photo answered from the others. Four photos added about 6,400 tokens.
+
 ## 6. Risks
 
 | Risk | Handling |

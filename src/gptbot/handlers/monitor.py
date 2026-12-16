@@ -20,7 +20,7 @@ from gptbot.core.identity import CHAT_OWNER_ROLES
 from gptbot.core.reply import reply
 from gptbot.db import birthdays, chatter, notes, preferences, quotes, rsvps, workspaces
 from gptbot.db.session import Database
-from gptbot.handlers.chat import CHATTER_PURGE_KEY, DB_KEY, allowlisted_group
+from gptbot.handlers.chat import CHATTER_PURGE_KEY, DB_KEY, albums_of, allowlisted_group
 from gptbot.handlers.commands import owner_or_role
 from gptbot.log import get_logger
 
@@ -203,6 +203,7 @@ async def opt_out(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         born = await birthdays.remove(db, message.chat_id, user_id)
         # And the sandboxes holding files of theirs (Phase 43).
         boxes = await workspaces.forget_person(db, message.chat_id, user_id)
+    albums_of(context.application.bot_data).forget_person(message.chat_id, user_id)
     log.info(
         "chatter_opted_out",
         chat_id=message.chat_id,

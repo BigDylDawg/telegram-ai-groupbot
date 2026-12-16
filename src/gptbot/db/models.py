@@ -45,6 +45,7 @@ UsageKind = Literal[
     "rsvp",
     "birthday",
     "cache_warm",
+    "failed",
 ]
 REPLY: UsageKind = "reply"
 REMINDER: UsageKind = "reminder"
@@ -89,6 +90,9 @@ BIRTHDAY: UsageKind = "birthday"
 # Keeping a chat's Claude cache alive between replies (Phase 44). Billed and
 # counted; nothing was written and nobody saw it.
 CACHE_WARM: UsageKind = "cache_warm"
+# A request that was billed and gave no answer (llm/billed.py). Counted by the
+# budget and the credit; not a reply, and not a completion anyone saw.
+FAILED: UsageKind = "failed"
 
 # An answer to an /rsvp (Phase 37): the three buttons.
 RsvpChoice = Literal["in", "maybe", "out"]

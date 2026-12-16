@@ -32,7 +32,14 @@ from gptbot.config import Settings
 from gptbot.core.traffic import TrafficCounter
 from gptbot.db import chat_moves
 from gptbot.db.session import Database
-from gptbot.handlers.chat import ALLOWED_CHATS_KEY, CLAUDE_KEY, DB_KEY, OWNER_KEY, TRAFFIC_KEY
+from gptbot.handlers.chat import (
+    ALLOWED_CHATS_KEY,
+    CLAUDE_KEY,
+    DB_KEY,
+    OWNER_KEY,
+    TRAFFIC_KEY,
+    albums_of,
+)
 from gptbot.llm.claude import ClaudeClient
 from gptbot.log import get_logger
 
@@ -131,6 +138,7 @@ async def on_migrated(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     claude = bot_data.get(CLAUDE_KEY)
     if isinstance(claude, ClaudeClient):
         claude.forget_chat(old)
+    albums_of(bot_data).forget_chat(old)
     # Counts by table only, never a row.
     log.info(
         "chat_migrated",

@@ -577,6 +577,22 @@ If a change makes one of these tests fail, the change is wrong.
   600 tokens a page on carbon and 1,600 on Opus, on a two page fixture. A
   searched turn sends the file twice (asking and answering). History keeps the
   text, never the file.
+- **An album is one message** (Phase 46, 2026-12-16, `core/albums.py`). Telegram
+  sends a photo per update, the caption on one, and updates run one at a time,
+  so the rest wait in PTB's `update_queue` behind the first. `Albums.gather`
+  waits for a second with nothing new (five at most, as everyone's messages
+  wait too), reads the siblings there and puts the queue back exactly as it
+  was, with no await between; each is dropped as answered at its own turn
+  (`album_item_joined`). One reply and one rate-limit token, answered as the
+  captioned message. Pictures only: a PDF in an album is its own message, a
+  video is said to be unwatchable. Each photo follows a `Photo N:` label; the
+  first is the one `reference_from` hands the image model, so a replied photo
+  goes first and keeps its number. A single photo is sent byte for byte as it
+  was. A reply to a photo opens its whole album only when that album was sent
+  to the bot in the last day: references in memory, never the pictures, gone on
+  a restart, /reset, and the sender's /forgetme or /optout. One nobody sent to
+  the bot is remembered for a minute, only so a caption on a later photo finds
+  the earlier ones. Widening that is the owner's decision.
 - Never show reasoning deltas. They cannot be disabled on the primary model and
   would fill the chat with the model thinking out loud.
 - Send a typing chat action before every LLM call and refresh it every five
@@ -1642,7 +1658,8 @@ If a change makes one of these tests fail, the change is wrong.
   never a failed summary. "Usage estimated" is
   `cached_tokens IS NULL` with picture rows left out, since an image row is
   written without a cache figure by design; it is the nearest thing to a
-  failure count kept, as a failed turn writes no row. What replies used
+  failure count kept, as a failed turn writes a row only when it was
+  billed (kind `failed`). What replies used
   comes from the reply's own usage row since 0028 (`web_searches`, `pdf`,
   `link_read`, null before and on other kinds), never guessed from message
   text. Allowlisted groups are named by chat ID;
@@ -1880,6 +1897,20 @@ not that some number of handlers exists. See `TestUpdatesAreRouted`.
   5), since a fallback answers at its own rates and stays sticky for about an
   hour; a model missing from it is stored with no cost, which every total
   counts as $0, so it logs `claude_unpriced`.
+- **A request that was billed and gave no answer is a row of its own** (kind
+  `failed`, 2026-12-16, `llm/billed.py`, `db/failed_spend.py`). The client puts
+  the usage on the error (`LLMError.billed`), the chain reports every attempt
+  that failed with one, and a lookup whose answer then failed. Never added to
+  the reply that follows, which may come from the other API: cash and credit
+  are told apart by the row's model. Chat 0 where the chain named none (a job's
+  view). Not a reply to anything that counts them. A Claude reply another model
+  took over costs more than its `usage`, which is the answering attempt's
+  alone: `claude._declined_cost` adds the earlier attempts from
+  `usage.iterations`, told apart by model, since the answering model's own
+  steps are entries too. A decline before any output is charged only in
+  `BILLED_REFUSALS`, a list Anthropic says may change. Declines are tested
+  against the documented shape only: none has been seen live, and none should
+  be provoked.
 - **A reprice or a model leaving the listing is noticed, not billed.**
   (2026-12-02, `llm/pricewatch.py`, migration 0032.) Carbon doubled on
   2026-12-01, every endpoint alike, and the bot only showed it as a bill; a

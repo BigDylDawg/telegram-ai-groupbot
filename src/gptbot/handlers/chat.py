@@ -38,6 +38,7 @@ from gptbot.chat.receipts import Receipts, link_base
 from gptbot.chat.session import QuotedMessage
 from gptbot.chat.tokens import estimate_tokens
 from gptbot.core import identity
+from gptbot.core.albums import Album, Albums
 from gptbot.core.attachments import (
     TELEGRAM_MAX_DOWNLOAD,
     Attachment,
@@ -168,6 +169,8 @@ ADDRESSED_KEY = "last_addressed"
 # person's own written-out links are what a retry falls back on only then,
 # when the chat has no record at all (`_retried_links`).
 LINK_TURNS_KEY = "link_turns"
+# The photo albums seen lately (core/albums.py), in memory.
+ALBUMS_KEY = "albums"
 # Where each chat's history window starts, by row ID (session._window_start).
 # In memory: a restart costs each busy chat one cold cache.
 WINDOW_STARTS_KEY = "window_starts"
@@ -208,6 +211,7 @@ NO_VISION = (
     "I can see images, but none of the models I can reach right now accept them. Try again shortly."
 )
 DEFAULT_IMAGE_PROMPT = "What is in this image?"
+DEFAULT_ALBUM_PROMPT = "What is in these images?"
 # How a stored user turn records that an image came with it. The image itself
 # is never stored, which is also why /retry cannot redo a reply to one.
 IMAGE_MARKER = "[attached image:"
@@ -387,6 +391,107 @@ async def _read_attachment(message: Message, attachment: Attachment) -> Extracte
         bytes=len(data),
     )
     return extract(attachment.kind, data, attachment.mime_type)
+
+
+# The photos of one album sent together, before base64 adds a third.
+MAX_ALBUM_BYTES = 20 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class _Pictures:
+    """The photos of an album, as the parts of the turn that shows them."""
+
+    parts: list[dict[str, Any]]
+    # What history keeps in place of them, and the model reads above them.
+    described: str
+
+
+def albums_of(bot_data: dict[str, Any]) -> Albums:
+    albums = bot_data.setdefault(ALBUMS_KEY, Albums())
+    return cast(Albums, albums)
+
+
+async def _replied_album(
+    message: Message, holder: Message, bot_data: dict[str, Any]
+) -> Album | None:
+    """The whole album a replied photo is part of, when it was sent to the bot.
+
+    Not for someone opted out: only the photo pointed at is read, as before.
+    """
+    album = albums_of(bot_data).find(holder)
+    if album is None or not album.addressed or (len(album.photos) < 2 and not album.videos):
+        return None
+    if holder.message_id not in album.photos:
+        return None
+    if holder.from_user != message.from_user and await _opted_out(
+        bot_data, message.chat_id, holder.from_user
+    ):
+        return None
+    return album
+
+
+async def _read_album(
+    message: Message, album: Album, *, replied: Message | None, edits: bool
+) -> _Pictures | str:
+    """Every photo of an album, numbered, or why none of them could be read.
+
+    One that cannot be read is said on the turn rather than refused. The photo
+    the message replies to goes first, since the first is the one a picture is
+    made from (llm/image.reference_from); the numbers stay the album's own.
+    """
+    photos = album.ordered
+    found = await asyncio.gather(
+        *(
+            _read_attachment(photo, attachment)
+            for photo in photos
+            if (attachment := detect_attachment(photo)) is not None
+        )
+    )
+    shown: list[tuple[int, Message, str]] = []
+    size = 0
+    for number, (photo, extracted) in enumerate(zip(photos, found, strict=True), start=1):
+        url = extracted.image_data_url
+        if url is None or size + len(url) > MAX_ALBUM_BYTES * 4 // 3:
+            continue
+        size += len(url)
+        shown.append((number, photo, url))
+    log.info(
+        "album_read",
+        chat_id=message.chat_id,
+        photos=len(photos),
+        shown=len(shown),
+        videos=len(album.videos),
+        replied=replied is not None,
+    )
+    if not shown:
+        return next((one.error for one in found if one.error), "I could not open those photos")
+    pointed = replied.message_id if replied is not None else None
+    described = f"album of {_count(len(photos), 'photo')}"
+    if len(shown) < len(photos):
+        described += f", {len(photos) - len(shown)} of which could not be opened"
+    if album.videos:
+        described += f", with {_count(len(album.videos), 'video')} that cannot be watched"
+    described += "".join(
+        f"; the message replies to photo {number}"
+        for number, photo, _ in shown
+        if photo.message_id == pointed
+    )
+    shown.sort(key=lambda one: one[1].message_id != pointed)
+    parts: list[dict[str, Any]] = []
+    for number, photo, url in shown:
+        label = f"Photo {number}"
+        # The caption of the message being answered is the question itself.
+        if photo.caption and photo.message_id not in (message.message_id, pointed):
+            label += f', captioned "{defuse(photo.caption)}"'
+        if edits and not parts and len(shown) > 1:
+            label += " (a change to a picture is made to this one)"
+        parts.append({"type": "text", "text": f"{label}:"})
+        parts.append({"type": "image_url", "image_url": {"url": url}})
+    return _Pictures(parts, described)
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
 async def speaker_label(message: Message, bot_data: dict[str, object]) -> str | None:
@@ -865,7 +970,14 @@ async def respond(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     bot = context.bot
     bot_data = context.application.bot_data
+    albums = albums_of(bot_data)
+    if albums.answered(message):
+        # Read with the rest of its album, from the queue this came out of.
+        log.info("album_item_joined", chat_id=message.chat_id)
+        return
     if not addresses_bot(message, bot.id, bot.username):
+        # For a minute, in case the caption that calls the bot is on a later one.
+        albums.note(message)
         # Logged rather than dropped silently. A group message that arrives but
         # is not for the bot looks identical, in the logs, to one Telegram never
         # delivered at all. That ambiguity cost a debugging session: privacy
@@ -905,6 +1017,16 @@ async def respond(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if isinstance(addressed, dict):
         addressed[message.chat_id] = message.date
 
+    # Before the rate limit, so an album is one message to it and one refusal.
+    album: Album | None = None
+    if attachment is not None and attachment.kind is Kind.IMAGE:
+        gathered = await albums.gather(message, context.application.update_queue)
+        if gathered is not None:
+            message, album = gathered
+            prompt = message.caption or ""
+            if len(album.photos) < 2 and not album.videos:
+                album = None
+
     if await throttled(message, bot_data):
         return
 
@@ -922,6 +1044,7 @@ async def respond(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             attachment=attachment,
             typing=typing,
             bot_username=bot.username,
+            album=album,
         )
 
 
@@ -975,6 +1098,7 @@ async def _answer(
     attachment: Attachment | None,
     typing: TypingIndicator,
     bot_username: str | None = None,
+    album: Album | None = None,
 ) -> None:
     """Everything after deciding to answer, run with the typing indicator on.
 
@@ -1034,6 +1158,8 @@ async def _answer(
         ):
             prompt = f"{prompt}\n\n{_not_opened(attachment, 'its sender opted out')}".strip()
             attachment = None
+        if is_image:
+            album = await _replied_album(message, holder, bot_data)
         # Whose it was as a flag, never an ID: the bot's own picture to change,
         # or someone's file to read.
         log.info(
@@ -1044,7 +1170,21 @@ async def _answer(
             read=attachment is not None,
         )
     extracted: Extracted | None = None
-    if attachment is not None:
+    pictures: _Pictures | None = None
+    if album is not None:
+        read_album = await _read_album(
+            message,
+            album,
+            replied=holder if holder is not message else None,
+            edits=bot_data.get(IMAGES_KEY) is not None,
+        )
+        if isinstance(read_album, str):
+            await reply(message, f"Sorry, {read_album}.")
+            return
+        pictures = read_album
+        # The first photo stands for them in what follows, until they are sent.
+        extracted = Extracted(image_data_url=pictures.parts[1]["image_url"]["url"])
+    elif attachment is not None:
         extracted = await _read_attachment(holder, attachment)
         refused = extracted.error
         if refused is None and extracted.text is None and extracted.document_data_url is not None:
@@ -1089,10 +1229,11 @@ async def _answer(
                     detail="named model does not accept image input",
                 )
             image_url = extracted.image_data_url
-            prompt = prompt or DEFAULT_IMAGE_PROMPT
+            prompt = prompt or (DEFAULT_ALBUM_PROMPT if pictures else DEFAULT_IMAGE_PROMPT)
             # History records that an image was here, not the image itself:
             # re-sending it every turn would be enormous and pointless.
-            prompt = f"{prompt}\n\n{IMAGE_MARKER} {defuse(attachment.filename)}]"
+            described = pictures.described if pictures else defuse(attachment.filename)
+            prompt = f"{prompt}\n\n{IMAGE_MARKER} {described}]"
         else:
             if extracted.document_data_url is not None:
                 # Phase 25: the PDF whole, to the attempts whose models can
@@ -1190,7 +1331,11 @@ async def _answer(
             "role": "user",
             "content": [
                 {"type": "text", "text": str(payload[-1]["content"])},
-                {"type": "image_url", "image_url": {"url": image_url}},
+                *(
+                    pictures.parts
+                    if pictures
+                    else [{"type": "image_url", "image_url": {"url": image_url}}]
+                ),
             ],
         }
     elif document_url is not None and attachment is not None:

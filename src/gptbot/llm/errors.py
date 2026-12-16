@@ -9,6 +9,10 @@ user as a blank message.
 from __future__ import annotations
 
 import datetime as dt
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gptbot.llm.billed import Billed
 
 
 class LLMError(Exception):
@@ -24,6 +28,9 @@ class LLMError(Exception):
     def __init__(self, message: str, *, tried: list[str] | None = None) -> None:
         super().__init__(message)
         self.tried: list[str] = tried or []
+        # What the failed request cost, set by the client when the response
+        # said: a budget spent on thinking is billed like an answer (llm/billed.py).
+        self.billed: Billed | None = None
 
 
 class LLMRateLimited(LLMError):

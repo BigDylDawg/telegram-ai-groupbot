@@ -338,7 +338,8 @@ What keeps the bill predictable:
   every chat, read from the actual charge OpenRouter reports rather than
   estimated. Past it, paid models stop, a free model answers, and the chat is
   told once. The bot keeps working.
-- **`/stats`** shows the month's spend against the budget, and `/report` (or
+- **`/stats`** shows the month's spend against the budget, attempts that were
+  billed and gave no answer included, and `/report` (or
   the weekly summary) the last 7 days across every chat.
 - **`LLM_REASONING_EFFORT`** is the biggest lever. Models think before they
   answer, that thinking is billed at the output rate, and you never see it.
@@ -1001,7 +1002,7 @@ Send a file with a caption and the bot reads it.
 
 | Kind | How it is handled |
 |---|---|
-| Photos and images | Sent to the model as an image |
+| Photos and images | Sent to the model as an image. An album is read whole and answered once |
 | PDFs | Text extracted locally for every model; up to 50 pages also sent whole to the models that can read a document, so scans, charts and tables are seen |
 | Text, code, CSV, JSON, YAML, logs | Decoded and sent as text; past 24,000 characters only the start is, and with `LLM_CODE_EXECUTION=true` the whole file also goes to Claude's sandbox |
 | Excel, Word (`.docx`), PowerPoint (`.pptx`), OpenDocument text and sheets, zip, tar and 7z archives, SQLite, Parquet, Jupyter notebooks | Opened with code in Claude's sandbox, with `LLM_CODE_EXECUTION=true`; refused when no Claude model can answer |

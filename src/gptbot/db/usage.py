@@ -187,8 +187,8 @@ async def credit_spent_since(session: AsyncSession, since: dt.datetime) -> float
 async def last_claude_use(session: AsyncSession) -> dt.datetime | None:
     """When a Claude entry last completed anything, in any chat, or None.
 
-    A row is written only for a completion that succeeded, so this is the
-    latest proof the credit was there. The credit notices read it to say
+    A row is written only for a request that was billed, `failed` ones
+    included, so this is the latest proof the credit was there. The credit notices read it to say
     Claude is back.
     """
     latest = (

@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 import httpx
 
+from gptbot.llm.billed import with_bill
 from gptbot.llm.documents import NATIVE_PDF_PLUGIN, has_document
 from gptbot.llm.errors import (
     EmptyCompletion,
@@ -398,20 +399,31 @@ class OpenRouterClient:
                             # because the budget ran out or because the model
                             # stopped on its own is `finish_reason`, and the
                             # two want different remedies.
-                            raise EmptyCompletion(
-                                f"stream produced no content (finish_reason={event.finish_reason})",
-                                finish_reason=event.finish_reason,
-                                reasoning_chars=event.reasoning_chars,
+                            raise with_bill(
+                                EmptyCompletion(
+                                    "stream produced no content "
+                                    f"(finish_reason={event.finish_reason})",
+                                    finish_reason=event.finish_reason,
+                                    reasoning_chars=event.reasoning_chars,
+                                ),
+                                event.model or models[0],
+                                event.provider,
+                                event.usage,
                             )
                         if event.finish_reason == FINISH_ERROR:
                             # Text that arrived is already on screen, so after
                             # it this is final and the handler says the reply
                             # was cut short. A tool call ending this way is as
                             # untrustworthy: its arguments may be half sent.
-                            raise LLMCutOff(
-                                "stream ended in a provider error "
-                                f"after {content_chars} characters",
-                                chars=content_chars,
+                            raise with_bill(
+                                LLMCutOff(
+                                    "stream ended in a provider error "
+                                    f"after {content_chars} characters",
+                                    chars=content_chars,
+                                ),
+                                event.model or models[0],
+                                event.provider,
+                                event.usage,
                             )
                         yield event
         except httpx.TimeoutException as exc:
@@ -489,25 +501,37 @@ class OpenRouterClient:
         content = reply.get("content")
         finish_reason = choice.get("finish_reason")
         tool_calls = tool_calls_from(reply.get("tool_calls"))
+        served_by = body.get("model") or models[0]
+        provider = served_by_provider(body.get("provider"), body.get("service_tier"))
+        usage = body.get("usage") or {}
 
         if not content and not tool_calls:
             # The signature failure: the whole turn went to reasoning. A turn
             # that asked to search has no content either, and is not a failure.
             reasoning = reply.get("reasoning") or ""
-            raise EmptyCompletion(
-                f"model returned no content (finish_reason={finish_reason})",
-                finish_reason=finish_reason,
-                reasoning_chars=len(reasoning),
+            raise with_bill(
+                EmptyCompletion(
+                    f"model returned no content (finish_reason={finish_reason})",
+                    finish_reason=finish_reason,
+                    reasoning_chars=len(reasoning),
+                ),
+                served_by,
+                provider,
+                usage,
             )
         if finish_reason == FINISH_ERROR:
             # A fragment, not an answer: the chain tries the next attempt.
             # Until 2026-11-23 a chime posted one (126 characters, no usage).
-            raise LLMCutOff(
-                f"model output ended in a provider error after {len(content or '')} characters",
-                chars=len(content or ""),
+            raise with_bill(
+                LLMCutOff(
+                    f"model output ended in a provider error after {len(content or '')} characters",
+                    chars=len(content or ""),
+                ),
+                served_by,
+                provider,
+                usage,
             )
 
-        usage = body.get("usage") or {}
         completion_details = usage.get("completion_tokens_details") or {}
         prompt_details = usage.get("prompt_tokens_details") or {}
 
@@ -515,9 +539,9 @@ class OpenRouterClient:
             text=content or "",
             # Read from the response, never assumed from the request: with a
             # models array the server chooses which one answered.
-            model=body.get("model") or models[0],
+            model=served_by,
             generation_id=body.get("id") if isinstance(body.get("id"), str) else None,
-            provider=served_by_provider(body.get("provider"), body.get("service_tier")),
+            provider=provider,
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
             reasoning_tokens=int(completion_details.get("reasoning_tokens") or 0),

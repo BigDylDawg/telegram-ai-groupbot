@@ -49,6 +49,7 @@ OTHER_KINDS: tuple[tuple[str, str], ...] = (
     ("chime", "Chimes"),
     ("smoke", "Smoke tests"),
     ("cache_warm", "Cache pings"),
+    ("failed", "Attempts billed with no answer"),
 )
 
 CUT = "\n(cut to fit one message)"
