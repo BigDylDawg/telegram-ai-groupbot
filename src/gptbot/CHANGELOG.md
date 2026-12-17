@@ -10,6 +10,11 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.9
+
+- A file or a forwarded message can't pass its own words off as yours any more. If one tries to give me orders, I leave them alone.
+- Reminders, catch-ups and /compare answers no longer show a preview card for links.
+
 ## 2026.12.17.8
 
 - When I look something up, each source is now a small link right after the thing it backs up, instead of a list at the bottom.

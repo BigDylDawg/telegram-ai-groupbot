@@ -106,6 +106,13 @@ async def _flood_safe[T](
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+# For a message a model wrote or worded, outside an answer (which passes
+# `link_preview`'s). Telegram opens a previewed link itself, as the message is
+# sent, so a link a planted line had the model write, with something from the
+# chat in it, would reach whoever runs that site with nobody tapping it.
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+
 def link_preview(url: str | None, text: str) -> LinkPreviewOptions:
     """The link preview for one message of an answer (Phase 40e, the owner's choice).
 
@@ -118,7 +125,7 @@ def link_preview(url: str | None, text: str) -> LinkPreviewOptions:
     """
     if url and (url in text or escape_html(url, quote=True) in text):
         return LinkPreviewOptions(url=url, prefer_small_media=True)
-    return LinkPreviewOptions(is_disabled=True)
+    return NO_PREVIEW
 
 
 def _target_is_gone(exc: BadRequest) -> bool:

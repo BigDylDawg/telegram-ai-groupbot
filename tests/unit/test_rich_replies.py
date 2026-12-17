@@ -405,7 +405,11 @@ def said(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         texts.append(text)
         return MagicMock()
 
-    async def fake_reply_html(message: Any, rendered: str, source: str) -> Any:
+    async def fake_reply_html(
+        message: Any, rendered: str, source: str, *, link_preview_options: Any
+    ) -> Any:
+        # Telegram opens a previewed link itself, and a model wrote this text.
+        assert link_preview_options.is_disabled
         texts.append(source)
         return MagicMock()
 

@@ -58,7 +58,11 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         shown.append(text)
         return MagicMock()
 
-    async def fake_reply_html(message: Any, rendered: str, source: str) -> Any:
+    async def fake_reply_html(
+        message: Any, rendered: str, source: str, *, link_preview_options: Any
+    ) -> Any:
+        # Telegram opens a previewed link itself, and a model wrote this text.
+        assert link_preview_options.is_disabled
         shown.append(source)
         return MagicMock()
 
@@ -438,7 +442,7 @@ class TestAtTheTap:
     async def test_one_answer_telegram_refuses_does_not_cost_the_other(
         self, database: Database, sent: list[str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        async def refuses_the_first(message: Any, rendered: str, source: str) -> Any:
+        async def refuses_the_first(message: Any, rendered: str, source: str, **_: Any) -> Any:
             if source.startswith("paid/primary"):
                 raise TelegramError("Forbidden: something")
             sent.append(source)

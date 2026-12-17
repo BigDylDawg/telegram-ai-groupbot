@@ -39,7 +39,7 @@ from gptbot.chat.defuse import defuse
 from gptbot.core.buttons import disabled_button
 from gptbot.core.formatting import model_tag, split_for_render
 from gptbot.core.markdown import to_html
-from gptbot.core.reply import reply, reply_html
+from gptbot.core.reply import NO_PREVIEW, reply, reply_html
 from gptbot.core.rich import MAX_RICH_CHARS, reply_rich
 from gptbot.core.typing_indicator import TypingIndicator
 from gptbot.db import usage
@@ -365,7 +365,9 @@ async def _run(pending: Pending, second: str, bot_data: dict[str, Any]) -> None:
             continue
         try:
             for source_part, rendered_part in split_for_render(outcome.shown, to_html):
-                await reply_html(message, rendered_part, source_part)
+                await reply_html(
+                    message, rendered_part, source_part, link_preview_options=NO_PREVIEW
+                )
         except TelegramError as exc:
             # One answer Telegram would not take must not cost the other: the
             # second used to be lost whole to slow mode once the first was sent.

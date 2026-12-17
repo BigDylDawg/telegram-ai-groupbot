@@ -23,6 +23,7 @@ ifeq ($(RUNNER),uv)
 RUN_DEV := uv run
 RUN_BAKED := uv run
 RUN_PROBE := uv run
+RUN_REVISION := uv run
 DEV_IMAGE_DEP :=
 else
 RUN_DEV := docker run --rm --env-file .env -v $(CURDIR)/src:/app/src -v $(CURDIR)/tests:/app/tests -v $(CURDIR)/scripts:/app/scripts $(DEV_IMAGE)
@@ -32,6 +33,9 @@ RUN_BAKED := docker run --rm --env-file .env $(DEV_IMAGE)
 # its record inside the container and --rm discards it, leaving a stale file on
 # disk that reads as a fresh result.
 RUN_PROBE := docker run --rm --env-file .env -v $(CURDIR)/probe_results.json:/app/probe_results.json $(DEV_IMAGE)
+# The new file has to land in the checkout, owned by whoever asked for it. No
+# .env: the database it compares against is a throwaway (scripts/revision.sh).
+RUN_REVISION := docker run --rm --user $(shell id -u):$(shell id -g) -v $(CURDIR)/src:/app/src:ro -v $(CURDIR)/scripts:/app/scripts:ro -v $(CURDIR)/migrations:/app/migrations $(DEV_IMAGE)
 DEV_IMAGE_DEP := dev-image
 endif
 
@@ -85,11 +89,11 @@ migrate: ## Apply database migrations inside the running container
 	docker compose exec gptbot alembic upgrade head
 
 revision: $(DEV_IMAGE_DEP) ## Autogenerate a migration, for example: make revision M="add usage"
-	$(RUN_DEV) alembic revision --autogenerate -m "$(M)"
+	$(RUN_REVISION) scripts/revision.sh "$(M)"
 
 health: ## Show the running bot's health JSON
 	@docker compose exec -T gptbot python -c \
-		"import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8080/',timeout=5).read().decode())"
+		"import os,urllib.request;print(urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('HEALTH_PORT','8080')+'/',timeout=5).read().decode())"
 
 logs: ## Follow the logs
 	docker compose logs -f

@@ -1179,15 +1179,14 @@ in) or `uv` (faster, for iterating), for example `make test RUNNER=uv`. Run
 `--env-file .env` and catches configuration bugs a bare local run cannot see.
 So the Docker runner needs a `.env` file to exist.
 
-To autogenerate a database migration, use the uv runner and a scratch database
-at the latest schema. (The Docker runner does not mount `migrations/`, so the
-new file would be lost with its container.)
+To autogenerate a database migration, with either runner:
 
 ```bash
-export DATABASE_URL=sqlite+aiosqlite:////tmp/gptbot-dev.db
-uv run alembic upgrade head
-make revision M="msg" RUNNER=uv
+make revision M="msg"
 ```
+
+It compares the models with a throwaway database at the newest migration, never
+the bot's, and leaves the new file in `migrations/versions`.
 
 Tests never touch the network. `make probe` is the one thing that talks to the
 live API: it re-verifies every finding below against OpenRouter and writes

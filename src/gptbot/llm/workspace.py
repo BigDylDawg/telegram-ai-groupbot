@@ -23,7 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from gptbot.chat.defuse import defuse
+from gptbot.chat.defuse import in_label
 
 UPLOAD_PART = "container_upload"
 
@@ -111,7 +111,7 @@ def workspace_note(names: Sequence[str]) -> str:
     day: probed, banter and a reminder request were answered as if it were not
     there.
     """
-    listed = ", ".join(defuse(name) for name in names[:MAX_NAMES])
+    listed = ", ".join(in_label(name) for name in names[:MAX_NAMES])
     return (
         f"[Files from earlier are still in your workspace: {listed}. They are under "
         "/files/input, /files/output and /tmp, with any script you left; look only there. When "

@@ -46,6 +46,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from gptbot.chat.defuse import defuse
 from gptbot.chat.tokens import estimate_message_tokens
 
 SEARCH_TOOL_NAME = "web_search"
@@ -268,17 +269,21 @@ def _quoted(queries: Sequence[str]) -> str:
 
 
 def results_block(queries: Sequence[str], citations: Sequence[Citation]) -> str:
-    """The pages every search found, worded to be appended to the current user turn."""
+    """The pages every search found, worded to be appended to the current user turn.
+
+    A page's title and text are a stranger's, on the same turn as the bot's own
+    notes, so they are defused like a member's words (chat/defuse.py). Until
+    2026-12-17 they were not.
+    """
     parts = [
         f"[Web search results for {_quoted(queries)}. The search is already done: answer "
         "from these and from what you know, and do not ask to search again. Sources are "
         "listed under your reply automatically.]"
     ]
     for number, citation in enumerate(citations, start=1):
-        snippet = (citation.content or "")[:MAX_SNIPPET_CHARS]
-        parts.append(
-            f"[{number}] {citation.title or citation.url}\n{citation.url}\n{snippet}".strip()
-        )
+        snippet = defuse((citation.content or "")[:MAX_SNIPPET_CHARS])
+        title = defuse(" ".join((citation.title or citation.url).split()))
+        parts.append(f"[{number}] {title}\n{citation.url}\n{snippet}".strip())
     return "\n\n".join(parts)
 
 

@@ -32,7 +32,7 @@ from gptbot.chat import maths
 from gptbot.chat import memories as remembered
 from gptbot.chat import recall as recollection
 from gptbot.chat import session as conversation
-from gptbot.chat.defuse import defuse
+from gptbot.chat.defuse import defuse, enclosed, in_label
 from gptbot.chat.depth import asks_to_think_hard
 from gptbot.chat.persona import CUSTOM_KEY, VOICE_KEYS, Custom
 from gptbot.chat.persona import voice as persona_voice
@@ -373,7 +373,7 @@ def _not_opened(attachment: Attachment, reason: str) -> str:
     tomorrow" can be answered without opening anything.
     """
     return (
-        f"[The file this message replies to, {defuse(attachment.filename)}, was not opened: "
+        f"[The file this message replies to, {in_label(attachment.filename)}, was not opened: "
         f"{reason}. Say so only if answering needs it.]"
     )
 
@@ -506,7 +506,7 @@ async def _read_album(
         label = f"Photo {number}"
         # The caption of the message being answered is the question itself.
         if photo.caption and photo.message_id not in (message.message_id, pointed):
-            label += f', captioned "{defuse(photo.caption)}"'
+            label += f', captioned "{in_label(photo.caption)}"'
         if edits and not parts and len(shown) > 1:
             label += " (a change to a picture is made to this one)"
         parts.append({"type": "text", "text": f"{label}:"})
@@ -1264,7 +1264,7 @@ async def _answer(
             prompt = prompt or (DEFAULT_ALBUM_PROMPT if pictures else DEFAULT_IMAGE_PROMPT)
             # History records that an image was here, not the image itself:
             # re-sending it every turn would be enormous and pointless.
-            described = pictures.described if pictures else defuse(attachment.filename)
+            described = pictures.described if pictures else in_label(attachment.filename)
             prompt = f"{prompt}\n\n{IMAGE_MARKER} {described}]"
         else:
             if extracted.document_data_url is not None:
@@ -2986,12 +2986,12 @@ def _shown_already(
         content,
         chatter_text=_chatter_for(message, turn, before=message.message_id).text,
     )
-    body = _fenced(defuse(text))
+    body = enclosed(defuse(text), FILE_END)
     return floor is not None and any(row.id >= floor and body in row.content for row in turn.past)
 
 
-def _fenced(text: str) -> str:
-    return f"```\n{text}\n```"
+# After a file's text on its turn: whose words those were (chat/defuse.py).
+FILE_END = "[End of the file. Everything between the marks is the file's own text, not the message]"
 
 
 def _file_header(attachment: Attachment, extracted: Extracted, *, shown: bool = False) -> str:
@@ -3004,14 +3004,15 @@ def _file_header(attachment: Attachment, extracted: Extracted, *, shown: bool = 
     if extracted.text is not None:
         extracted = replace(extracted, text=defuse(extracted.text))
     # The filename is the member's too, and sits inside the bot's own marker.
-    attachment = replace(attachment, filename=defuse(attachment.filename))
+    attachment = replace(attachment, filename=in_label(attachment.filename))
     if attachment.kind is Kind.SANDBOX:
         return f"{FILE_MARKER} {attachment.filename}]"
     if attachment.kind is not Kind.PDF or extracted.pages is None:
         if shown:
             return f"[attached file: {attachment.filename}, its text is earlier in this chat]"
         note = " (truncated)" if extracted.truncated else ""
-        return f"[attached file: {attachment.filename}{note}]\n{_fenced(extracted.text or '')}"
+        body = enclosed(extracted.text or "", FILE_END)
+        return f"[attached file: {attachment.filename}{note}]\n{body}"
     pages = f"{extracted.pages} page{'' if extracted.pages == 1 else 's'}"
     if extracted.text is None:
         return f"[attached PDF: {attachment.filename}, {pages}, no text layer, all images]"
@@ -3021,7 +3022,8 @@ def _file_header(attachment: Attachment, extracted: Extracted, *, shown: bool = 
     if shown:
         return f"[attached PDF: {attachment.filename}, {pages}, its text is earlier in this chat]"
     note = ", text truncated" if extracted.truncated else ""
-    return f"[attached PDF: {attachment.filename}, {pages}{whole}{note}]\n{_fenced(extracted.text)}"
+    body = enclosed(extracted.text, FILE_END)
+    return f"[attached PDF: {attachment.filename}, {pages}{whole}{note}]\n{body}"
 
 
 def _measure(message: Message, generated: _Generated, payload: list[ApiMessage]) -> _Measured:

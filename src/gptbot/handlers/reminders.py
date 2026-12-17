@@ -24,7 +24,7 @@ from gptbot.chat.clock import resolve
 from gptbot.chat.defuse import defuse
 from gptbot.core.formatting import TIME_AS_WRITTEN, TIME_LOCAL, escape, time_tag
 from gptbot.core.identity import CHAT_OWNER_ROLES
-from gptbot.core.reply import reply
+from gptbot.core.reply import NO_PREVIEW, reply
 from gptbot.core.typing_indicator import TypingIndicator
 from gptbot.db import chatter, preferences, reminders, usage
 from gptbot.db.models import REMINDER, Reminder
@@ -473,6 +473,7 @@ async def remind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _confirmation(attempt),
         parse_mode=ParseMode.HTML,
         reply_markup=undo_keyboard(attempt.reminder_id),
+        link_preview_options=NO_PREVIEW,
     )
 
 
@@ -530,6 +531,7 @@ def setter_for(
                 _confirmation(attempt),
                 parse_mode=ParseMode.HTML,
                 reply_markup=undo_keyboard(reminder_id),
+                link_preview_options=NO_PREVIEW,
             )
             return ReminderOutcome(when=_when(attempt))
         except Exception:
@@ -574,6 +576,7 @@ async def list_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         render_list(waiting, now, zone),
         parse_mode=ParseMode.HTML,
         reply_markup=list_keyboard(waiting),
+        link_preview_options=NO_PREVIEW,
     )
 
 
@@ -687,6 +690,7 @@ async def _deliver(bot: object, database: Database, reminder: Reminder, now: dt.
             text=render_delivery(reminder, now),
             parse_mode=ParseMode.HTML,
             reply_parameters=reply_to,
+            link_preview_options=NO_PREVIEW,
         )
     except BadRequest as exc:
         # First, because python-telegram-bot makes BadRequest a NetworkError. A

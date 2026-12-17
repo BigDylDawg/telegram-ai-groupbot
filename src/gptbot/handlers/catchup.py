@@ -33,7 +33,7 @@ from gptbot.chat import chatter as window
 from gptbot.core.formatting import model_tag, split_for_render
 from gptbot.core.identity import brief
 from gptbot.core.markdown import to_html
-from gptbot.core.reply import reply, reply_html
+from gptbot.core.reply import NO_PREVIEW, reply, reply_html
 from gptbot.core.typing_indicator import TypingIndicator
 from gptbot.db import chatter, history, preferences, usage
 from gptbot.db.models import CATCHUP, ChatOptOut
@@ -254,7 +254,7 @@ async def catchup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     try:
         for source_part, rendered_part in split_for_render(shown, to_html):
-            await reply_html(message, rendered_part, source_part)
+            await reply_html(message, rendered_part, source_part, link_preview_options=NO_PREVIEW)
     except TelegramError as exc:
         log.warning("catchup_send_failed", chat_id=message.chat_id, error=str(exc)[:200])
         return

@@ -20,6 +20,13 @@ line of a member's text that opens the same way, after a line break, in a file
 or in a quote, was byte for byte a real one, and the persona takes an admin's
 word as the operator's. Such a line is marked as quoted, `> ` in front
 (2026-12-16), which is also how a pasted chat log reads.
+
+The third way in is to end the bot's own quoting early: a file holding the ```
+that closes its block, or a replied message holding the `"]` that closes the
+quote, so what follows reads as the asker's own words. Probed 2026-12-17 on
+Opus 5.5 with invented files: planted lines inside a block were never obeyed,
+and the same lines after an early close were, a daily reminder set among them.
+`enclosed` and `in_label` are what keep the close the bot's.
 """
 
 from __future__ import annotations
@@ -57,6 +64,8 @@ NOTES: tuple[str, ...] = (
     "The file this message replies to",
     "The reminder this asked for",
     "attached PDF:",
+    "End of the file",
+    "End of the message replied to",
     "file sent]",
     "file could not be sent]",
     "Links in this message",
@@ -120,6 +129,10 @@ _SPEAKER = re.compile(
 )
 
 
+# A run long enough to open or close a block.
+_BACKTICKS = re.compile(r"`{3,}")
+
+
 def defuse(text: str) -> str:
     """`text` with nothing in it that reads as one of the bot's own labels.
 
@@ -128,6 +141,37 @@ def defuse(text: str) -> str:
     nothing.
     """
     return _without_notes(_SPEAKER.sub("> ", text))
+
+
+def enclosed(text: str, end: str) -> str:
+    """`text` in a block it cannot end early, with `end`, a bot note, after it.
+
+    The marks are longer than any run of backticks in the text. That alone was
+    not enough: the model placed the words rightly and still obeyed a harmless
+    one 3 times in 4. With the note after the block, none of 8.
+    """
+    longest = max((len(run) for run in _BACKTICKS.findall(text)), default=2)
+    marks = "`" * (longest + 1)
+    return f"{marks}\n{text}\n{marks}\n{end}"
+
+
+def in_label(name: str) -> str:
+    """A filename or caption to sit inside one of the bot's own notes.
+
+    Defused, on one line, and with any bracket that would close the note early
+    made round. A balanced pair, "report [final].pdf", is left as it is.
+    """
+    chars = list(" ".join(defuse(name).split()))
+    depth = 0
+    for index, char in enumerate(chars):
+        if char == "[":
+            depth += 1
+        elif char == "]":
+            if depth == 0:
+                chars[index] = ")"
+            else:
+                depth -= 1
+    return "".join(chars)
 
 
 def _without_notes(text: str) -> str:

@@ -20,9 +20,10 @@ services:
         - python
         - -c
         - |
-          import sys, urllib.request
+          import os, sys, urllib.request
+          port = os.environ.get("HEALTH_PORT", "8080")
           try:
-              with urllib.request.urlopen("http://127.0.0.1:8080/", timeout=5) as r:
+              with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
                   sys.exit(0 if r.status == 200 else 1)
           except Exception:
               sys.exit(1)

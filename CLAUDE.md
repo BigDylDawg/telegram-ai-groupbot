@@ -822,8 +822,9 @@ If a change makes one of these tests fail, the change is wrong.
   midnight every chat's cache is gone and its next Claude reply writes it again
   (probed 2026-12-17: two zones, pinged either side of one's midnight). No ping
   goes out across it (`warming.day_turned`, logged `cache_warm_skipped`). Read
-  that before calling a first reply of the day an unexplained miss. With no zone
-  set, or no search tool, it is not measured. What is kept is conversation, in memory:
+  that before calling a first reply of the day an unexplained miss. With no zone,
+  or no location at all, the tool still states a date (asked 2026-12-17), so
+  dropping the setting avoids nothing; when that date turns is not measured. What is kept is conversation, in memory:
   anything that clears a chat's history calls `ClaudeClient.forget_chat`. Two
   pings saved most, replayed over real gaps between replies. A `usage` row of kind
   `cache_warm`, never a reply.
@@ -1061,8 +1062,10 @@ If a change makes one of these tests fail, the change is wrong.
   message of an answer, so a split answer shows the card once. Streams pass
   options on the send and every edit; the card appears with the footer on the
   final edit. Buffered answers pass them on each part, the fold and the
-  plain-text fallback. Chimes and /retry share these paths. Command replies,
-  /compare, reminders and rich messages keep Telegram's default. Probed
+  plain-text fallback. Chimes and /retry share these paths. Command replies
+  and rich messages keep Telegram's default, but /compare answers, reminders and
+  /catchup show none (`NO_PREVIEW`, 2026-12-17): Telegram opens a previewed link
+  itself, so one a planted line had the model write would leak untapped. Probed
   2026-11-30: without options Telegram previewed the first source full size;
   a preview URL whose host does not resolve is still accepted.
 - **A long group answer folds its tail behind a tap** (Phase 27,
@@ -1420,6 +1423,16 @@ If a change makes one of these tests fail, the change is wrong.
   quoted with `> ` (2026-12-16): until then a message or a file could carry a
   line byte for byte like a real owner's, and the persona gives an admin's
   word authority. Nothing in code ever trusted it: roles come from Telegram.
+- **Quoted text never ends its own quoting.** (2026-12-17, `defuse.enclosed`,
+  `in_label`, PROJECT_PLAN.md 5.38.) A file's text goes in a block whose marks
+  are longer than any in it, with `FILE_END` after; a replied message holding
+  the `"]` that closes a quote goes in one too. Until then a file or a forwarded
+  message could close its block and go on as the asker: on Opus 5.5 such a line
+  set a daily reminder, where the same words left inside never did. Both halves
+  matter: longer marks alone still had a harmless line obeyed 3 times in 4. New
+  text from outside goes through one of them, and searched pages through
+  `defuse`. A faint line in a photo was obeyed 2 times in 4 for a harmless word,
+  never for a reminder or facts, and is not fixed.
 - **The model is never told how anything is stored or remembered.** No command
   names (`/remember`, `/memory`, `/forgetme`) and no mechanism, in the system
   prompt, any voice, or the header on the facts it is given, which reads

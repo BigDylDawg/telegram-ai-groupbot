@@ -414,6 +414,7 @@ class TestRemindCommand:
         assert "call mum" in reply.await_args.args[0]
         markup = reply.await_args.kwargs["reply_markup"]
         assert markup.inline_keyboard[0][0].callback_data == f"{handler.UNDO_PREFIX}{stored.id}"
+        assert reply.await_args.kwargs["link_preview_options"].is_disabled
 
     async def test_the_model_sees_the_request_and_the_time(
         self, database: Database, reply: AsyncMock
@@ -602,6 +603,7 @@ class TestRemindByReply:
 
         sent = context.bot.send_message.await_args.kwargs
         assert sent["reply_parameters"].message_id == 40
+        assert sent["link_preview_options"].is_disabled
 
     async def test_a_message_without_text_still_anchors(
         self, database: Database, reply: AsyncMock

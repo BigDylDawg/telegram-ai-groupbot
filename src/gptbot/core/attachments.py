@@ -40,9 +40,11 @@ TELEGRAM_MAX_DOWNLOAD = 20 * 1024 * 1024
 MAX_TEXT_CHARS = 24_000
 
 # A PDF is sent whole to the models that can read one only up to these. 50
-# pages is the owner's cap (2026-11-25): about $0.40 on Opus at the 1,600
-# tokens a page measured, $0.03 on gemini-4-carbon at 600. Base64 adds a third
-# to the bytes, and a request has to stay well under the APIs' limits.
+# pages is the owner's cap (2026-11-25): about 80,000 tokens on Opus at the
+# 1,600 a page measured, $0.32 at Opus 5.5's $4 per million, and 30,000 on
+# gemini-4-carbon at 600, $0.06 on its flex tier and $0.12 on standard at the
+# 2026-12-01 prices. Base64 adds a third to the bytes, and a request has to
+# stay well under the APIs' limits.
 MAX_DOCUMENT_PAGES = 50
 MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
 
