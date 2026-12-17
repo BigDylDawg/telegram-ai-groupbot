@@ -46,6 +46,7 @@ NOTES: tuple[str, ...] = (
     "End of earlier messages",
     # chat/archive.py
     "The search covered",
+    "Counts over every message",
     "Older messages in this chat",
     "Older messages this person",
     "End of older messages",

@@ -4002,8 +4002,17 @@ the past, a Claude model finds it through the `search_history` it already has.
   and the last match always lead, since "when did we first" is a common
   question. Each match brings up to 3 messages before and 5 after it within
   15 minutes: chat messages are short, and a match alone said little.
-  A person alone, or a period alone, gives an even spread over the time.
-  About 4,000 tokens, 6,000 for one person.
+  A person alone gives an even spread over the time. About 4,000 tokens, 6,000
+  for one person.
+- **Looking back.** Dates with no words give moments from the whole period: it is
+  cut into twelve parts, and each in turn gives its conversation with the most
+  people in it, entered at a message from whoever was picked least. Past 45 days
+  that is 45 moments and 12,000 tokens.
+- **Counting.** In code, over every message, with every find: who says a word or a
+  phrase and in which years, how much each person wrote, and their longest
+  silences. Asked of Opus 5.5 with the real function (2026-12-17, six questions):
+  used for all five that needed it and not for banter, every number as counted,
+  $0.04 to $0.12 an answer.
 - **Who sees it.** The asking Claude entry and Claude failovers. A question that
   falls through to OpenRouter is answered without it. Claude's reply is ordinary
   conversation afterwards, as any reply is.

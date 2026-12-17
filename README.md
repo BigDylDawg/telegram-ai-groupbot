@@ -869,7 +869,8 @@ stays until it ages out.
 **Keeping a group's whole history** is the operator's switch, not a command:
 put the group on `ARCHIVE_CHAT_IDS` with `/monitor` on. Every message is then
 kept for good, and a Claude model asked about the past can search all of it,
-with a few messages around each match. No other model is sent any of it. Tell
+with a few messages around each match. It can also count: who says a word most,
+who talks most, the longest someone went quiet, or a look back at a year. No other model is sent any of it. Tell
 the group first: `/help`, `/monitor` and the welcome to new members say so once
 it is on, but people should hear it before it starts. To load what was said
 before, export the chat from Telegram Desktop (JSON, no media) and run

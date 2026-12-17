@@ -111,6 +111,14 @@ def terms(question: str) -> list[str]:
     return found[:MAX_TERMS]
 
 
+def plain_words(query: str) -> list[str]:
+    """Every word of a query, stop words and numbers included, at most MAX_TERMS.
+
+    For counting, where "who says like the most" is about "like".
+    """
+    return list(dict.fromkeys(_WORD.findall(query.lower())))[:MAX_TERMS]
+
+
 # Endings that make a variant of the same word rather than another word: "war"
 # and "wars" are one, "war" and "ward" are not.
 _ENDINGS = ("s", "es", "ed", "ing", "er", "ers")

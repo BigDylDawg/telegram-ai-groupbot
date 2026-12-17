@@ -8,7 +8,9 @@ ARCHIVE_CHAT_IDS alone. What a find looks like on a turn is chat/archive.py.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
@@ -43,6 +45,15 @@ SCHEMA: tuple[str, ...] = (
 CANDIDATES = 40
 PASSAGES = 14
 
+# A look back over longer than this reads more, so that a year is more than a
+# dozen moments of it.
+LONG = dt.timedelta(days=45)
+LONG_PASSAGES = 45
+# The time is cut into this many parts, each with an equal share of what is read.
+SLICES = 12
+# A moment is picked by a message a person would want quoted: not a pasted wall.
+QUOTABLE_CHARS = 300
+
 # What is read around a match. Chat messages are short, so a
 # match alone rarely says anything.
 BEFORE, AFTER = 3, 5
@@ -69,6 +80,26 @@ class Matches:
     count: int = 0
     first: dt.datetime | None = None
     last: dt.datetime | None = None
+    # Moments from a period rather than matches for words.
+    period: bool = False
+
+
+@dataclass(frozen=True)
+class Tally:
+    """How many messages hold something, by person and by year."""
+
+    total: int
+    people: tuple[tuple[int, int], ...] = ()
+    years: tuple[tuple[str, int], ...] = ()
+
+
+@dataclass(frozen=True)
+class Silence:
+    """The time between two messages in a row from one person."""
+
+    user_id: int
+    after: dt.datetime
+    until: dt.datetime
 
 
 def _count(result: object) -> int:
@@ -223,8 +254,8 @@ async def search(
 
     The earliest and the latest match lead the rest: "when did we first" is
     asked as often as "what did we say about", and neither is a good match for
-    its words. With no words, a spread over the period instead, so "what went
-    on in March 2021" is more than its last hour. What is still in `messages`
+    its words. With no words, moments from all over the period instead, so "what
+    went on in March 2021" is more than its last hour. What is still in `messages`
     is left to the search of those.
     """
     where, values = _bounds(chat_id, users, since, until, before)
@@ -267,25 +298,145 @@ async def search(
 async def _spread(
     session: AsyncSession, chat_id: int, where: str, values: dict[str, Any]
 ) -> Matches:
-    """Passages evenly over everything `where` allows."""
-    telling = f"{where} AND length(a.text) >= {TELLING_CHARS}"
+    """Moments over everything `where` allows, shared out over the time and the people."""
+    rows = [
+        (int(row[0]), int(row[1]), int(row[2]), int(row[3]))
+        for row in (
+            await session.execute(
+                text(
+                    "SELECT a.id, a.user_id, unixepoch(a.sent_at), length(a.text) "  # noqa: S608
+                    f"FROM archive AS a WHERE {where} ORDER BY a.sent_at, a.id"
+                ),
+                values,
+            )
+        ).all()
+    ]
+    if not rows:
+        return Matches()
+    first, last = (dt.datetime.fromtimestamp(rows[end][2], tz=dt.UTC) for end in (0, -1))
+    count = LONG_PASSAGES if last - first > LONG else PASSAGES
+    # A thread, since a busy year is a hundred thousand rows to go through.
+    ids = await asyncio.to_thread(moments, rows, count)
+    return Matches(
+        passages=await _passages(
+            session, chat_id, ids, dt.datetime.fromisoformat(values["before"]), count
+        ),
+        count=len(rows),
+        first=first,
+        last=last,
+        period=True,
+    )
+
+
+def moments(rows: Sequence[tuple[int, int, int, int]], count: int) -> list[int]:
+    """The messages to read around, best first: (id, user, second, length), oldest first.
+
+    Evenly spaced messages made a year out of whoever wrote most (2026-12-17).
+    Here the time is cut into SLICES, and each gives in turn its conversation
+    with the most people in it, entered at a message from whoever has been
+    picked least so far. Taking turns means a cut at any size is still the
+    whole time.
+    """
+    start, span = rows[0][2], max(rows[-1][2] - rows[0][2], 1)
+    slices: list[list[list[tuple[int, int, int, int]]]] = [[] for _ in range(SLICES)]
+    previous: int | None = None
+    for row in rows:
+        here = slices[min(SLICES - 1, (row[2] - start) * SLICES // span)]
+        if previous is None or row[2] - previous > AROUND.total_seconds() or not here:
+            here.append([])
+        here[-1].append(row)
+        previous = row[2]
+    for conversations in slices:
+        conversations.sort(key=lambda said: (-len({row[1] for row in said}), -len(said)))
+    picked: list[int] = []
+    times: Counter[int] = Counter()
+    for turn in range(count):
+        before = len(picked)
+        for conversations in slices:
+            if turn >= len(conversations) or len(picked) == count:
+                continue
+            said = conversations[turn]
+            quotable = [row for row in said if TELLING_CHARS <= row[3] <= QUOTABLE_CHARS] or said
+            chosen = min(quotable, key=lambda row: (times[row[1]], -row[3]))
+            times[chosen[1]] += 1
+            picked.append(chosen[0])
+        if len(picked) == before:
+            break
+    return picked
+
+
+async def tally(
+    session: AsyncSession,
+    chat_id: int,
+    expression: str | None,
+    *,
+    before: dt.datetime,
+    users: Sequence[int] = (),
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+) -> Tally:
+    """How many messages match an FTS5 `expression`, or how many there are with None."""
+    where, values = _bounds(chat_id, users, since, until, before)
+    source = "archive AS a"
+    if expression is not None:
+        source = "archive_fts CROSS JOIN archive AS a ON a.id = archive_fts.rowid"
+        where = f"archive_fts MATCH :expression AND {where}"
+        values["expression"] = expression
     rows = (
         await session.execute(
-            text(f"SELECT a.id, a.sent_at FROM archive AS a WHERE {telling} ORDER BY a.sent_at"),  # noqa: S608
+            text(
+                "SELECT a.user_id, substr(a.sent_at, 1, 4) AS year, count(*) "  # noqa: S608
+                f"FROM {source} WHERE {where} GROUP BY a.user_id, year"
+            ),
             values,
         )
     ).all()
-    if not rows:
-        return Matches()
-    ids = evenly([int(row[0]) for row in rows], PASSAGES)
-    return Matches(
-        passages=await _passages(
-            session, chat_id, ids, dt.datetime.fromisoformat(values["before"])
-        ),
-        count=len(rows),
-        first=dt.datetime.fromisoformat(rows[0][1]).replace(tzinfo=dt.UTC),
-        last=dt.datetime.fromisoformat(rows[-1][1]).replace(tzinfo=dt.UTC),
+    out = await _opted_out(session, chat_id)
+    people: Counter[int] = Counter()
+    years: Counter[str] = Counter()
+    for user, year, count in rows:
+        if user not in out:
+            people[int(user)] += int(count)
+            years[str(year)] += int(count)
+    return Tally(
+        total=sum(people.values()),
+        people=tuple(people.most_common()),
+        years=tuple(sorted(years.items())),
     )
+
+
+async def silences(
+    session: AsyncSession,
+    chat_id: int,
+    users: Sequence[int],
+    *,
+    before: dt.datetime,
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+    each: int = 1,
+) -> list[Silence]:
+    """Each of these people's `each` longest times between two messages, longest first."""
+    found: list[Silence] = []
+    for user in users:
+        where, values = _bounds(chat_id, [user], since, until, before)
+        rows = await session.execute(
+            text(
+                "SELECT earlier, at FROM (SELECT a.sent_at AS at, "  # noqa: S608
+                "lag(a.sent_at) OVER (ORDER BY a.sent_at) AS earlier "
+                f"FROM archive AS a WHERE {where}) WHERE earlier IS NOT NULL "
+                f"ORDER BY julianday(at) - julianday(earlier) DESC LIMIT {int(each)}"
+            ),
+            values,
+        )
+        found += [
+            Silence(
+                user_id=user,
+                after=dt.datetime.fromisoformat(earlier).replace(tzinfo=dt.UTC),
+                until=dt.datetime.fromisoformat(at).replace(tzinfo=dt.UTC),
+            )
+            for earlier, at in rows.all()
+        ]
+    return sorted(found, key=lambda silence: silence.after - silence.until)
 
 
 def evenly[T](items: Sequence[T], count: int) -> list[T]:
@@ -327,7 +478,11 @@ async def said_by(
 
 
 async def _passages(
-    session: AsyncSession, chat_id: int, ranked: Sequence[int], before: dt.datetime
+    session: AsyncSession,
+    chat_id: int,
+    ranked: Sequence[int],
+    before: dt.datetime,
+    limit: int = PASSAGES,
 ) -> tuple[Passage, ...]:
     """Each match with what was said around it, best first, none shown twice."""
     out = await _opted_out(session, chat_id)
@@ -361,7 +516,7 @@ async def _passages(
         rows = [row for row in rows if row.id not in shown]
         shown.update(row.id for row in rows)
         found.append(Passage(rows=tuple(rows), match=hit))
-        if len(found) == PASSAGES:
+        if len(found) == limit:
             break
     return tuple(found)
 

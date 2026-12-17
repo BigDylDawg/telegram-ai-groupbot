@@ -10,6 +10,7 @@ import datetime as dt
 from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 from telegram import Message
 
 from gptbot.chat import archive as shown
@@ -109,8 +110,62 @@ def searcher(
     if not archived(bot_data, chat_id):
         return None
 
+    async def counts(
+        db: AsyncSession, request: HistoryRequest, words: list[str], users: list[int]
+    ) -> list[str]:
+        """The numbers someone may be asking for, whatever else was found."""
+        called = shown.names(
+            [*await recall.speakers(db, chat_id), *await archive.people(db, chat_id)]
+        )
+        since, until = request.since, request.until
+
+        async def many(expression: str | None, whose: list[int]) -> archive.Tally:
+            return await archive.tally(
+                db, chat_id, expression, before=before, users=whose, since=since, until=until
+            )
+
+        # Asked what someone said, their use of a word; asked about a name
+        # alone, everyone's use of it, beside how much they wrote.
+        saying = users if request.person else []
+        lines: list[str] = []
+        most = shown.NAMED if len(words) == 1 else shown.NAMED_EACH
+        for word in words:
+            lines.append(
+                shown.counted(
+                    f'Messages with "{word}"', await many(f'"{word}"', saying), called, most=most
+                )
+            )
+        phrased = recollection.plain_words(request.query)
+        if words and len(phrased) > 1:
+            # A phrase as asked for, common words and all.
+            phrase = " ".join(phrased)
+            together = await many(f'"{phrase}"', saying)
+            if together.total:
+                lines.append(
+                    shown.counted(f'Messages with the phrase "{phrase}"', together, called)
+                )
+        if not words or users:
+            everything = await many(None, users)
+            lines.append(shown.counted("Messages in all", everything, called))
+            # Over a few weeks who went quiet says nothing about anyone.
+            whole = since is None or (until or before.date()) - since > archive.LONG
+            if users or whole:
+                asked = users or [user for user, _ in everything.people[: shown.NAMED]]
+                gaps = await archive.silences(
+                    db,
+                    chat_id,
+                    asked,
+                    before=before,
+                    since=since,
+                    until=until,
+                    each=3 if len(asked) == 1 else 1,
+                )
+                if gaps:
+                    lines.append(shown.quiet(gaps, called))
+        return lines
+
     async def search(request: HistoryRequest) -> str | None:
-        words = recollection.terms(request.query) if request.query else []
+        words = recollection.terms(request.query) or recollection.plain_words(request.query)
         async with database.session() as db:
             first = await archive.first_kept(db, chat_id)
             if first is None:
@@ -127,8 +182,15 @@ def searcher(
                 # A nickname nobody goes by here: look for it being said instead.
                 words = recollection.terms(f"{request.person} {request.query}")
             theirs = bool(request.person and users)
-            own = recollection.names_in(meant)
-            topic = [word for word in words if word not in own] if theirs else words
+            # What names them, not every word of a display name: "canoe" is still a
+            # word to look for from a Robin who writes "Robin | Canoe Club" there.
+            own = set(recollection.plain_words(request.person or ""))
+            own |= {name.split()[0] for name in shown.names(meant).values() if name}
+            topic = (
+                [word for word in words if word not in {name.casefold() for name in own}]
+                if theirs
+                else words
+            )
             # Asked what someone said, only theirs; asked about a name alone,
             # what they said as well as where they were mentioned.
             found = (
@@ -157,11 +219,14 @@ def searcher(
                 )
                 room = shown.MENTIONED_TOKEN_CAP if found.passages else 0
                 said = shown.said_block(rows, total, cap=shown.PERSON_TOKEN_CAP - room)
+            numbers = await counts(db, request, topic, users)
+        long = found.period and len(found.passages) > archive.PASSAGES
+        cap = shown.LONG_TOKEN_CAP if long else shown.TOKEN_CAP
         passages, marks = shown.block(
             found,
             topic,
             start=receipts.next_number if receipts is not None else 1,
-            cap=shown.MENTIONED_TOKEN_CAP if said else shown.TOKEN_CAP,
+            cap=shown.MENTIONED_TOKEN_CAP if said else cap,
         )
         if receipts is not None:
             receipts.add(marks)
@@ -179,6 +244,7 @@ def searcher(
             limited=request.since is not None or request.until is not None,
             matched=bool(parts),
         )
-        return "\n".join([reach, *parts])
+        told = shown.counts_block(numbers, limited=bool(request.since or request.until))
+        return "\n".join([reach, told, *parts])
 
     return search

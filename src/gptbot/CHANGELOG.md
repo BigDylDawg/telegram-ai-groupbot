@@ -10,6 +10,11 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.12
+
+- In a group with its whole history turned on, I can count now. Ask who says a word the most, who talks the most, or the longest someone went quiet, and the numbers are exact.
+- Ask for a year in review there and I read moments from all through the year and from more of the people in it.
+
 ## 2026.12.17.11
 
 - When I look through a group's whole history, I know how far back I searched, so "it only came up once" means once ever.

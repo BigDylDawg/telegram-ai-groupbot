@@ -1319,8 +1319,15 @@ If a change makes one of these tests fail, the change is wrong.
   so an export loaded later does not bring them back. Both scrub `archive_fts`.
   Every find opens with how far back the search looked, and a miss is that alone
   (`chat/archive.COVERED`): told nothing, the model took one match for a search
-  that had not reached back, and asked for the export to be posted again. It
-  finds passages and counts nothing.
+  that had not reached back, and asked for the export to be posted again. **Numbers
+  are counted in code and ride every find** (`counts` in `handlers/archive.py`):
+  each word and the phrase by person and year, a person's or a period's total, and
+  the longest silences. Never let the model count from what it read. Only a Claude
+  entry that can search an archive is offered `HISTORY_TOOL_WHOLE`, whose
+  description says so; everyone else's `HISTORY_TOOL` keeps its bytes. With dates
+  and no words, `moments` shares what is read over twelve parts of the time and the
+  people in them, 45 moments and 12,000 tokens past 45 days: evenly spaced
+  messages made a year out of whoever wrote most.
   Dropped before storing: bots, inline bots' words, anything key-shaped
   (`chat/archive.kept_text`). An export is read by `date_unixtime`, never `date`,
   which is the exporter's local time. **Join it to its index with CROSS JOIN,

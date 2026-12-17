@@ -30,10 +30,16 @@ from gptbot.handlers import archive as handler
 from gptbot.handlers import chat as chat_handler
 from gptbot.handlers import commands, memories, monitor
 from gptbot.llm.errors import LLMRefused
-from gptbot.llm.history import HISTORY_TOOL_NAME, HistoryRequest
+from gptbot.llm.history import (
+    HISTORY_TOOL,
+    HISTORY_TOOL_NAME,
+    HISTORY_TOOL_WHOLE,
+    HistoryRequest,
+)
 from gptbot.llm.search import ToolCall
 from tests.unit.test_claude_chain import (
     ENDPOINT,
+    HEAD,
     FakeClaude,
     answer,
     collect,
@@ -265,7 +271,7 @@ class TestSearching:
         await say(database, SEAGULL, "my canoe leaks", number=2)
         async with database.session() as db:
             await chatter.opt_out(db, GROUP, 11)
-        assert "leaks" not in (await ask(database, HistoryRequest("canoe leaks")) or "")
+        assert shown.FOOTER not in (await ask(database, HistoryRequest("canoe leaks")) or "")
 
     async def test_what_is_still_stored_is_left_to_that_search(self, database: Database) -> None:
         await say(database, TAM, "the canoe leaks", number=77)
@@ -273,11 +279,11 @@ class TestSearching:
             await stored.append(
                 db, chat_id=GROUP, role="user", content="the canoe leaks", telegram_message_id=77
             )
-        assert "leaks" not in (await ask(database, HistoryRequest("canoe leaks")) or "")
+        assert shown.FOOTER not in (await ask(database, HistoryRequest("canoe leaks")) or "")
 
     async def test_nothing_after_the_question_is_found(self, database: Database) -> None:
         await say(database, TAM, "the canoe leaks", NOW + dt.timedelta(seconds=1), number=1)
-        assert "leaks" not in (await ask(database, HistoryRequest("canoe leaks")) or "")
+        assert shown.FOOTER not in (await ask(database, HistoryRequest("canoe leaks")) or "")
 
     async def test_it_says_how_far_back_it_looked_found_or_not(self, database: Database) -> None:
         await say(database, TAM, "the canoe leaks", number=1)
@@ -311,6 +317,9 @@ class TestSearching:
         said = " ".join(
             (
                 shown.COVERED,
+                shown.COUNTS,
+                shown.PERIOD_HEADER,
+                HISTORY_TOOL_WHOLE["function"]["description"],
                 shown.NOT_MATCHED,
                 shown.HEADER,
                 shown.SAID_HEADER,
@@ -322,6 +331,99 @@ class TestSearching:
 
     def test_a_chat_not_listed_has_no_search(self, database: Database) -> None:
         assert handler.searcher({}, database, GROUP, before=NOW, receipts=None) is None
+
+
+class TestCounting:
+    async def test_who_says_a_word_most_and_when(self, database: Database) -> None:
+        later = LONG_AGO.replace(year=2021)
+        await say(database, TAM, "canoe canoe canoe", number=1)
+        await say(database, SEAGULL, "two canoes", number=2)
+        await say(database, SEAGULL, "that canoe again", later, number=3)
+        found = await ask(database, HistoryRequest("canoe"))
+        assert found is not None
+        assert (
+            'Messages with "canoe": 3. By person: Seagull 2, Tam 1. By year: 2019 2, 2021 1'
+            in found
+        )
+
+    async def test_a_common_word_and_a_phrase_are_counted_too(self, database: Database) -> None:
+        await say(database, TAM, "like, let's go out", number=1)
+        await say(database, TAM, "out we go", number=2)
+        like = await ask(database, HistoryRequest("like"))
+        short = await ask(database, HistoryRequest("let's go"))
+        assert short is not None and 'the phrase "let s go": 1, all from Tam' in short
+        phrase = await ask(database, HistoryRequest("paddle go out"))
+        assert like is not None and 'Messages with "like": 1, all from Tam' in like
+        assert phrase is not None and "phrase" not in phrase.partition("Older messages")[0]
+
+    async def test_the_longest_someone_went_quiet(self, database: Database) -> None:
+        for number, days in enumerate((0, 1, 301, 303)):
+            await say(database, TAM, "hi", LONG_AGO + dt.timedelta(days=days), number=number + 1)
+        found = await ask(database, HistoryRequest("", person="tam"))
+        assert found is not None
+        assert "Messages in all: 4, all from Tam" in found
+        assert "in a row: Tam 300 days (04 Jun 2019 to 30 Mar 2020), Tam 2 days" in found
+
+    async def test_a_bare_name_counts_what_they_wrote_and_who_says_it(
+        self, database: Database
+    ) -> None:
+        await say(database, SEAGULL, "ask tam about it", number=1)
+        await say(database, TAM, "ask me what", number=2)
+        found = await ask(database, HistoryRequest("tam"))
+        assert found is not None
+        assert 'Messages with "tam": 1, all from Seagull' in found
+        assert "Messages in all: 1, all from Tam" in found
+
+    async def test_only_the_days_asked_for_and_nobody_opted_out(self, database: Database) -> None:
+        await say(database, TAM, "canoe", number=1)
+        await say(database, TAM, "canoe", LONG_AGO.replace(year=2021), number=2)
+        await say(database, SEAGULL, "canoe", LONG_AGO.replace(year=2021), number=3)
+        async with database.session() as db:
+            await chatter.opt_out(db, GROUP, 11)
+        found = await ask(database, HistoryRequest("canoe", dt.date(2021, 1, 1)))
+        assert found is not None and 'Messages with "canoe": 1, all from Tam' in found
+
+    async def test_a_word_in_a_display_name_is_still_a_word(self, database: Database) -> None:
+        marlo = (13, "Marlo | Canoe Club (id 13)")
+        await say(database, marlo, "the canoe", number=1)
+        await say(database, marlo, "marlo out", number=2)
+        found = await ask(database, HistoryRequest("canoe marlo", person="marlo"))
+        assert found is not None
+        assert 'Messages with "canoe": 1, all from Marlo | Canoe Club' in found
+        assert 'Messages with "marlo"' not in found
+
+    async def test_two_people_with_one_name_are_told_apart(self, database: Database) -> None:
+        await say(database, TAM, "canoe", number=1)
+        await say(database, (12, "Tam (id 12)"), "canoe", number=2)
+        found = await ask(database, HistoryRequest("canoe"))
+        assert found is not None and "Tam (id 9) 1" in found and "Tam (id 12) 1" in found
+
+
+class TestLookingBackOverAYear:
+    def test_every_part_of_the_time_and_every_person_gets_a_turn(self) -> None:
+        """One person writing nearly everything, and a busy December."""
+        day = 86_400
+        rows = [(n, 9, n * day // 4, 50) for n in range(1200)]
+        rows += [(5000 + n, 11, n * 30 * day + 60, 50) for n in range(10)]
+        rows += [(9000 + n, 9, 340 * day + n * 60, 50) for n in range(3000)]
+        rows.sort(key=lambda row: row[2])
+        when = {row[0]: row for row in rows}
+        picked = [when[one] for one in archive.moments(rows, 45)]
+        assert len({row[2] * archive.SLICES // rows[-1][2] for row in picked}) >= 11
+        # Each of the ten conversations with both in it, entered by turns.
+        assert len([row for row in picked if row[1] == 11]) >= 5
+        # Cut short it is still the whole time: the first dozen are a part each.
+        firsts = [row[2] for row in picked[: archive.SLICES]]
+        assert firsts == sorted(firsts) and firsts[-1] > 300 * day
+
+    async def test_a_year_reads_more_than_a_month(self, database: Database) -> None:
+        for number in range(400):
+            at = LONG_AGO + dt.timedelta(hours=22 * number)
+            await say(database, TAM, f"day {number}: we went out on the lake", at, number=number)
+        year = await ask(database, HistoryRequest("", dt.date(2019, 1, 1)))
+        month = await ask(database, HistoryRequest("", dt.date(2019, 7, 1), dt.date(2019, 7, 31)))
+        assert year is not None and "45 moments out of 400 messages" in year
+        assert month is not None and "14 moments out of 34 messages" in month
 
 
 async def newer(request: HistoryRequest) -> str | None:
@@ -342,6 +444,17 @@ class TestOnlyClaudeSeesIt:
         done = await chain.complete([{"role": "user", "content": "the canoe?"}])
         assert done.text == "it leaks"
         assert "the canoe leaks" in str(claude.calls[1]["messages"][-1]["content"])
+
+    def test_only_claude_is_offered_the_counts(self) -> None:
+        chain = claude_chain(FakeClaude()).with_history(newer, frozenset({"f/one"}), archive=older)
+        plain = claude_chain(FakeClaude()).with_history(newer, frozenset({"f/one"}))
+
+        def offered(view: Any, model: str) -> Any:
+            return view._tools_for([model], active=True)[-1]
+
+        assert offered(chain, HEAD) == HISTORY_TOOL_WHOLE
+        assert offered(chain, "f/one") == HISTORY_TOOL
+        assert offered(plain, HEAD) == HISTORY_TOOL
 
     @respx.mock
     async def test_a_failover_to_another_model_is_not(self) -> None:

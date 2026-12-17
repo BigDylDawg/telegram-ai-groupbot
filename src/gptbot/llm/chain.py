@@ -77,6 +77,7 @@ from gptbot.llm.flex import FlexRoutes
 from gptbot.llm.history import (
     HISTORY_TOOL,
     HISTORY_TOOL_NAME,
+    HISTORY_TOOL_WHOLE,
     NOTHING_NEWER,
     HistoryRequest,
     HistorySearch,
@@ -839,7 +840,8 @@ class ModelChain:
             tools.append(self._images.tool())
         if self._history is not None:
             # After the two that came first, so they keep their bytes at the front.
-            tools.append(HISTORY_TOOL)
+            whole_history = self._archive is not None and all(is_claude(m) for m in models)
+            tools.append(HISTORY_TOOL_WHOLE if whole_history else HISTORY_TOOL)
         if self._changelog is not None:
             # After those, before set_reminder (Phase 36).
             tools.append(CHANGELOG_TOOL)

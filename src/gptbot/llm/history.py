@@ -141,6 +141,29 @@ def history_request(calls: Sequence[ToolCall]) -> HistoryRequest | None:
     return HistoryRequest(query=query, since=since, until=until, person=defuse(person) or None)
 
 
+# The same function where a Claude entry can also search what the chat keeps for
+# good (Phase 51). Its counts come from code, so it is told to ask for them
+# rather than work them out from what it reads. Anyone else is offered the one
+# above, whose bytes never change with this.
+HISTORY_TOOL_WHOLE: dict[str, Any] = {
+    "type": "function",
+    "function": HISTORY_TOOL["function"]
+    | {
+        "description": (
+            "Search this chat's earlier messages, as far back as they go, for what came before "
+            "the conversation you can see. Use it when someone refers to something said before "
+            "that you do not have, asks what a person is like or has said, wants a look back at "
+            "a month or a year, or asks for a number: who says a word most, how often, who "
+            "talks most, the longest someone went quiet. The results come with exact counts by "
+            "person and by year, so take numbers from there and never from earlier replies or "
+            "your own reading. To count a word or a phrase, search for just that. For a look "
+            "back, leave query empty and give the dates. For all time, set from_date to "
+            "2010-01-01. Returns messages with their dates."
+        )
+    },
+}
+
+
 def found_block(request: HistoryRequest, found: str) -> str:
     """The note the answer is asked with: what was searched, then the find."""
     return (
