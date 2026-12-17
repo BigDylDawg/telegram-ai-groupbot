@@ -69,6 +69,13 @@ FLOOD_ATTEMPTS = 3
 # apart in a 10 second slow mode were told 9, so the hint alone lands inside.
 FLOOD_MARGIN = 1.0
 
+# Past this an upload gets longer than the request's own 20 seconds, by its
+# size at this pace: a 50 MB file has 100. Nothing else is answered meanwhile,
+# so the pace is one a slow line still makes, not one any line would.
+SLOW_UPLOAD_BYTES = 10_000_000
+UPLOAD_BYTES_PER_SECOND = 500_000
+UPLOAD_READ_TIMEOUT = 60.0
+
 # Patched by tests, so nothing really waits.
 _sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
@@ -167,6 +174,19 @@ async def reply(
         )
 
 
+def _upload_time(size: int) -> dict[str, float]:
+    """Longer timeouts for an upload the usual 20 seconds may not cover; none for a small one.
+
+    The whole file is one write to httpx, so the write timeout is for all of it.
+    """
+    if size <= SLOW_UPLOAD_BYTES:
+        return {}
+    return {
+        "write_timeout": size / UPLOAD_BYTES_PER_SECOND,
+        "read_timeout": UPLOAD_READ_TIMEOUT,
+    }
+
+
 async def reply_photo(message: Message, photo: bytes, *, caption: str | None = None) -> Message:
     """Reply with `photo`, falling back to a plain send if `message` has been deleted.
 
@@ -198,10 +218,15 @@ async def reply_document(
 ) -> Message:
     """Reply with `document` under `filename`, as `reply_photo` does with a photo."""
     parse_mode = ParseMode.HTML if caption else None
+    times: dict[str, Any] = _upload_time(len(document))
     try:
         return await _flood_safe(
             lambda: message.reply_document(
-                document=document, filename=filename, caption=caption, parse_mode=parse_mode
+                document=document,
+                filename=filename,
+                caption=caption,
+                parse_mode=parse_mode,
+                **times,
             ),
             message.chat_id,
         )
@@ -216,13 +241,14 @@ async def reply_document(
                 filename=filename,
                 caption=caption,
                 parse_mode=parse_mode,
+                **times,
             ),
             message.chat_id,
         )
 
 
 async def reply_media_group(
-    message: Message, media: Sequence[InputMediaPhoto | InputMediaDocument]
+    message: Message, media: Sequence[InputMediaPhoto | InputMediaDocument], *, size: int = 0
 ) -> tuple[Message, ...]:
     """Reply with `media` as one album, as `reply_photo` does with a photo (Phase 40d).
 
@@ -232,16 +258,22 @@ async def reply_media_group(
     other; whether Telegram counts an album as one message or several against
     the interval is not known, and nothing here depends on either. Any other
     BadRequest propagates, such as an album Telegram will not take, which the
-    caller may send another way.
+    caller may send another way. `size` is the album's in bytes, for the time
+    its upload is given.
     """
+    times: dict[str, Any] = _upload_time(size)
     try:
-        return await _flood_safe(lambda: message.reply_media_group(media=media), message.chat_id)
+        return await _flood_safe(
+            lambda: message.reply_media_group(media=media, **times), message.chat_id
+        )
     except BadRequest as exc:
         if not _target_is_gone(exc):
             raise
         log.info("reply_target_gone", chat_id=message.chat_id, message_id=message.message_id)
         return await _flood_safe(
-            lambda: message.get_bot().send_media_group(chat_id=message.chat_id, media=media),
+            lambda: message.get_bot().send_media_group(
+                chat_id=message.chat_id, media=media, **times
+            ),
             message.chat_id,
         )
 

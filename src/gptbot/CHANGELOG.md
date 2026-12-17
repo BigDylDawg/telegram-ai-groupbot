@@ -10,6 +10,11 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17
+
+- Files I make for you can be up to 50 MB now. Until now anything over 20 MB never arrived.
+- When a hard question uses up my room to think, I try once more with twice the room, and then hand it to another model. That used to take three tries.
+
 ## 2026.12.16.8
 
 - Send me an album and I look at every photo in it, and answer once. Until now I saw one photo, or answered each by itself.

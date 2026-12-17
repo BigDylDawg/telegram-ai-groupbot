@@ -38,7 +38,7 @@ from typing import Any
 
 from gptbot.llm import drawing, generations
 from gptbot.llm.billed import Billed, SpendSink
-from gptbot.llm.budget import clamp, widen
+from gptbot.llm.budget import CLAUDE_MAX_TOKENS_CEILING, clamp, widen
 from gptbot.llm.changelog import (
     CHANGELOG_TOOL,
     CHANGELOG_TOOL_NAME,
@@ -278,15 +278,12 @@ class ModelChain:
         # for every chat until it clears.
         self._claude = claude
         self._claude_effort = claude_effort
-        # A reply's extra room on Claude, added to every budget sent there,
-        # widened ones included, so widening stays proportional. None on a
-        # view with a size of its own (with_max_tokens, checked_by).
+        # A reply's own budget on Claude, when it is the larger: see
+        # _budget_for. None on a view with a size of its own (with_max_tokens,
+        # checked_by).
         self._claude_max_tokens = claude_max_tokens
-        self._claude_extra = (
-            max(clamp(claude_max_tokens) - self._max_tokens, 0)
-            if claude_max_tokens is not None
-            else 0
-        )
+        own = clamp(claude_max_tokens or 0, CLAUDE_MAX_TOKENS_CEILING)
+        self._claude_budget = own if own > self._max_tokens else None
         self._credit = credit if credit is not None else CreditWall()
         # The same for OpenRouter's side, by model: those the account could
         # not pay for, skipped by every view for a while.
@@ -972,7 +969,7 @@ class ModelChain:
                 last_error = exc
                 # See stream(): a larger budget answers a starved completion,
                 # never a voluntary stop.
-                widened = widen(budget) if exc.starved else budget
+                widened = self._widened([primary], budget) if exc.starved else budget
                 if not exc.starved:
                     empty_stops += 1
                 log.info(
@@ -982,8 +979,8 @@ class ModelChain:
                     starved=exc.starved,
                     reasoning_chars=exc.reasoning_chars,
                     reasoning_tokens=exc.reasoning_tokens,
-                    budget=budget,
-                    widened_to=widened,
+                    budget=self._budget_for([primary], budget),
+                    widened_to=self._budget_for([primary], widened),
                 )
                 if not exc.starved:
                     kept = self._without_kept(kept, [primary], exc)
@@ -991,7 +988,7 @@ class ModelChain:
                         break
                     continue
                 if widened == budget:
-                    # Already at the ceiling, so retrying changes nothing.
+                    # No more room to give, so retrying changes nothing.
                     break
                 budget = widened
             except LLMBadRequest as exc:
@@ -1323,7 +1320,7 @@ class ModelChain:
                                 "stream_started",
                                 stage=stage,
                                 requested=models,
-                                budget=budget,
+                                budget=self._budget_for(models, budget),
                                 reasoning_effort=self._effort_for(models),
                                 tools=self._offered(models, tools),
                                 tools_withdrawn=self._keeps(kept, models),
@@ -1338,7 +1335,7 @@ class ModelChain:
                             "stream_started",
                             stage=stage,
                             requested=models,
-                            budget=budget,
+                            budget=self._budget_for(models, budget),
                             # Logged per call, not just at startup: reasoning is
                             # spent before content, so when an answer comes back
                             # empty this line says what was asked for.
@@ -1408,7 +1405,7 @@ class ModelChain:
                 # Only a starved completion is worth more room. A model that
                 # ended its own turn stops in the same place at twice the
                 # budget, so widening there buys a second identical failure.
-                widened = widen(budget) if exc.starved else budget
+                widened = self._widened(models, budget) if exc.starved else budget
                 if not exc.starved:
                     empty_stops += 1
                 log.info(
@@ -1420,8 +1417,8 @@ class ModelChain:
                     starved=exc.starved,
                     reasoning_chars=exc.reasoning_chars,
                     reasoning_tokens=exc.reasoning_tokens,
-                    budget=budget,
-                    widened_to=widened,
+                    budget=self._budget_for(models, budget),
+                    widened_to=self._budget_for(models, widened),
                     tried=exc.tried,
                     elapsed_ms=self._elapsed_ms(began),
                 )
@@ -1435,6 +1432,9 @@ class ModelChain:
                         primary_empty = True
                     continue
                 if widened == budget and stage == "primary":
+                    # No more room to give. Until 2026-12-17 the same budget
+                    # was asked for again, up to PRIMARY_ATTEMPTS times.
+                    primary_empty = True
                     continue
                 budget = widened
 
@@ -1715,10 +1715,27 @@ class ModelChain:
         )
 
     def _budget_for(self, models: list[str], budget: int) -> int:
-        """The budget an attempt is sent: on Claude, with LLM_CLAUDE_MAX_TOKENS' extra room."""
-        if self._claude_extra and is_claude(models[0]):
-            return clamp(budget + self._claude_extra)
-        return budget
+        """What an attempt is sent: on Claude, LLM_CLAUDE_MAX_TOKENS, doubled once widened.
+
+        `budget` is the shared one, which every attempt of a turn widens from.
+        """
+        if self._claude_budget is None or not is_claude(models[0]):
+            return budget
+        if budget <= self._max_tokens:
+            return self._claude_budget
+        return clamp(self._claude_budget * 2, CLAUDE_MAX_TOKENS_CEILING)
+
+    def _widened(self, models: list[str], budget: int) -> int:
+        """The shared budget for the attempt after a starved one; the same when there is no more.
+
+        Claude's own budget is doubled once, not twice: each try can run a
+        whole sandbox turn again, at around $0.30. Until 2026-12-17 the room
+        was an offset under MAX_TOKENS_CEILING, so 6,000 went to 8,000 and
+        then 8,192, and the last try was paid for and all but the same.
+        """
+        widened = widen(budget)
+        grew = self._budget_for(models, widened) > self._budget_for(models, budget)
+        return widened if grew else budget
 
     def _claude_client(self) -> ClaudeClient:
         """The Claude client, which settings guarantee whenever a Claude entry exists."""

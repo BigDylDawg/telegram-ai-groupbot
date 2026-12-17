@@ -13,11 +13,15 @@ from gptbot.llm.limits import MAX_TOKENS_FLOOR
 # The API accepts far more than this, but a Telegram message caps at 4096
 # characters, so a larger budget buys nothing but latency and pool pressure.
 MAX_TOKENS_CEILING = 8192
+# The same for LLM_CLAUDE_MAX_TOKENS, whose room goes to thinking and to code
+# rather than to a longer message. Under what the SDK lets a buffered request
+# ask for (about 21,000).
+CLAUDE_MAX_TOKENS_CEILING = 16_384
 
 
-def clamp(max_tokens: int) -> int:
+def clamp(max_tokens: int, ceiling: int = MAX_TOKENS_CEILING) -> int:
     """Force a budget into the range that actually produces answers."""
-    return max(MAX_TOKENS_FLOOR, min(max_tokens, MAX_TOKENS_CEILING))
+    return max(MAX_TOKENS_FLOOR, min(max_tokens, ceiling))
 
 
 def widen(max_tokens: int, factor: int = 2) -> int:

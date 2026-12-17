@@ -19,6 +19,7 @@ import respx
 
 from gptbot.db import usage
 from gptbot.db.session import Database
+from gptbot.llm.budget import CLAUDE_MAX_TOKENS_CEILING
 from gptbot.llm.chain import PRIMARY_ATTEMPTS, ModelChain
 from gptbot.llm.claude import carries_server_tools
 from gptbot.llm.client import BASE_URL, Completion, OpenRouterClient
@@ -34,6 +35,7 @@ from gptbot.llm.image import IMAGE_TOOL_NAME, ImageGeneration
 from gptbot.llm.search import ToolCall, WebSearch
 from gptbot.llm.spend import CREDIT_RECHECK, CreditWall, credit_cycle_start, free_entries
 from gptbot.llm.stream import ContentDelta, StreamFinished
+from tests.unit.test_stream_chain import content, finish, sse
 
 ENDPOINT = f"{BASE_URL}/chat/completions"
 HEAD = "anthropic:claude-opus-5-5"
@@ -1021,4 +1023,31 @@ class TestClaudesOwnBudget:
 
         await make_chain(claude, claude_max_tokens=6000).complete(MESSAGES)
 
-        assert [call["max_tokens"] for call in claude.calls] == [6000, 8000]
+        assert [call["max_tokens"] for call in claude.calls] == [6000, 12000]
+
+    @respx.mock
+    @pytest.mark.parametrize("streamed", [True, False])
+    async def test_starved_twice_the_turn_is_handed_on(self, streamed: bool) -> None:
+        """Until 2026-12-17 a third try was sent 8,192 after 8,000, and billed."""
+        route = respx.post(ENDPOINT).mock(
+            return_value=sse(content("ok"), finish(), "data: [DONE]") if streamed else ok()
+        )
+        starved = [EmptyCompletion("thought it all", finish_reason="length") for _ in range(3)]
+        claude = FakeClaude(*starved)
+        chain = make_chain(claude, claude_max_tokens=6000)
+
+        if streamed:
+            _ = [event async for event in chain.stream(MESSAGES)]
+        else:
+            await chain.complete(MESSAGES)
+
+        assert [call["max_tokens"] for call in claude.calls] == [6000, 12000]
+        assert route.call_count == 1
+
+    async def test_a_budget_over_the_shared_ceiling_is_kept_and_doubled_to_claudes(self) -> None:
+        claude = FakeClaude(EmptyCompletion("thought", finish_reason="length"), answer())
+
+        await make_chain(claude, claude_max_tokens=10_000).complete(MESSAGES)
+
+        sent = [call["max_tokens"] for call in claude.calls]
+        assert sent == [10_000, CLAUDE_MAX_TOKENS_CEILING]

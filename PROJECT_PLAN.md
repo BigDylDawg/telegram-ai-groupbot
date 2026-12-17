@@ -3778,6 +3778,29 @@ Acceptance: `tests/unit/test_albums.py`, `tests/unit/test_failed_spend.py`. Live
 on Opus and Fable with four invented photos: one reply, and a reply to the
 second photo answered from the others. Four photos added about 6,400 tokens.
 
+### 5.33 Retry room, big files and the sandbox note
+
+**Done 2026-12-17.** No migration and no setting.
+
+1. **Retry room.** A Claude reply that spends its budget thinking is asked again
+   once with double the room, then handed to the chain. It was asked twice more
+   with almost none, because the extra room was an offset under the ceiling
+   OpenRouter replies have. Claude has a ceiling of its own now, 16,384. On the
+   streaming path any head with no more room is handed on too, where it used to
+   be asked again with the same budget.
+2. **Big files.** A file from the sandbox may be 50 MB, what Telegram takes, not
+   20. One over 10 MB gets an upload timeout set by its size.
+3. **The sandbox note** says never to open a picture. A precaution: two live
+   pairs, with and without it, opened none.
+
+Not settled: what makes a follow-up in the sandbox read far more than its files
+(one read over a million tokens). Nothing logs what its code printed. And
+whether more room lets a starved reply finish: the two sizes are not yet seen
+live.
+
+Acceptance: `TestClaudesOwnBudget` in `test_claude_chain.py`, `TestBigFiles` in
+`test_code_files.py`.
+
 ## 6. Risks
 
 | Risk | Handling |

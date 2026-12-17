@@ -277,7 +277,7 @@ them removed the bot runs on a single free model and reads no images.
 | **Claude** (optional) | | |
 | `ANTHROPIC_API_KEY` | empty | Your Claude API key. Needed only when a chain entry or `CHIME_CHECK_MODEL` is written `anthropic:<model id>`; without it such a setting stops startup |
 | `LLM_CLAUDE_EFFORT` | `medium` | Effort for Claude entries, `low` to `max`, unless a chat set its own with `/effort`. `LLM_REASONING_EFFORT` keeps governing OpenRouter |
-| `LLM_CLAUDE_MAX_TOKENS` | empty | Output budget per reply on Claude, at least 600. Empty uses `LLM_MAX_TOKENS` |
+| `LLM_CLAUDE_MAX_TOKENS` | empty | Output budget per reply on Claude, 600 to 16,384. When Claude leads, a reply that spends it all thinking is tried once more with double. Empty uses `LLM_MAX_TOKENS` |
 | `LLM_CLAUDE_CACHE_TTL` | `1h` | How long Claude keeps the conversation cached between replies: `1h` or `5m` |
 | `LLM_CLAUDE_CACHE_WARM_PINGS` | `0` | How many times to renew that cache after a chat goes quiet, 50 minutes apart, by reading it. `0` is off; `2` saved most in a replay of one group's replies. Only with the `1h` cache |
 | `LLM_CLAUDE_MONTHLY_CREDIT_USD`, `LLM_CLAUDE_CREDIT_RESET_DAY` | `0`, `1` | The monthly credit and the day it refreshes, for `/stats`. `0` shows spend without a ceiling |

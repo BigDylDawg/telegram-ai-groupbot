@@ -210,9 +210,10 @@ _CODE_ERRORS = (
 # 2026-12-16. Logged under a code of the bot's own, since the API gives none.
 _LIMIT_MESSAGE = "Server tool use limit exceeded"
 LIMIT_IN_CODE = "tool_limit_exceeded_in_code"
-# Telegram takes a document up to 50 MB from a bot; anything near that from a
-# chat answer is a mistake, so the bound is far lower.
-MAX_FILE_BYTES = 20 * 1024 * 1024
+# What Telegram takes from a bot (PTB's FileSizeLimit.FILESIZE_UPLOAD, which a
+# test holds it to). 20 MB until 2026-12-17, which dropped files Telegram
+# would have taken.
+MAX_FILE_BYTES = 50_000_000
 
 
 @dataclass(frozen=True)

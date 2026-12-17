@@ -11,6 +11,7 @@ import httpx
 import pytest
 import respx
 
+from gptbot.llm.budget import MAX_TOKENS_CEILING
 from gptbot.llm.chain import EMPTY_STOP_ATTEMPTS, PRIMARY_ATTEMPTS, ModelChain
 from gptbot.llm.client import BASE_URL, OpenRouterClient
 from gptbot.llm.errors import LLMCutOff, LLMRateLimited, LLMUnavailable
@@ -52,11 +53,11 @@ def sleeper() -> Recorder:
     return Recorder()
 
 
-def make_chain(sleeper: Recorder) -> ModelChain:
+def make_chain(sleeper: Recorder, max_tokens: int = 2048) -> ModelChain:
     return ModelChain(
         OpenRouterClient("k", client=httpx.AsyncClient()),
         chain=CHAIN,
-        max_tokens=2048,
+        max_tokens=max_tokens,
         sleep=sleeper,
     )
 
@@ -258,6 +259,21 @@ class TestEmptyCompletionsBranchOnFinishReason:
 
         budgets = [json.loads(c.request.content)["max_tokens"] for c in route.calls]
         assert budgets[1] > budgets[0]
+
+    @respx.mock
+    async def test_a_starved_primary_with_no_more_room_is_not_asked_again(
+        self, sleeper: Recorder
+    ) -> None:
+        """Until 2026-12-17 the stream asked again with the same budget."""
+        import json
+
+        route = respx.post(ENDPOINT)
+        route.side_effect = [empty_length(), sse(content("ok"), finish(), "data: [DONE]")]
+
+        await text_of(make_chain(sleeper, max_tokens=MAX_TOKENS_CEILING))
+
+        assert route.call_count == 2
+        assert json.loads(route.calls[1].request.content)["models"] != [CHAIN[0]]
 
     @respx.mock
     async def test_reasoning_only_output_is_never_rendered(self, sleeper: Recorder) -> None:

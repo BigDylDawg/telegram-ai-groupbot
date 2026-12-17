@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from telegram import Bot, Chat, InputMediaDocument, InputMediaPhoto, Message, Update, User
-from telegram.constants import ChatAction, ChatType, MessageEntityType, ParseMode
+from telegram.constants import ChatAction, ChatType, FileSizeLimit, MessageEntityType, ParseMode
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
 
@@ -71,7 +71,7 @@ from gptbot.db.session import Database
 from gptbot.llm import names
 from gptbot.llm.catalogue import Catalogue
 from gptbot.llm.chain import ModelChain, without_last_copies
-from gptbot.llm.claude import FETCH_TOOL_NAME, MAX_FILES, ClaudeClient, SandboxFile
+from gptbot.llm.claude import FETCH_TOOL_NAME, MAX_FILE_BYTES, MAX_FILES, ClaudeClient, SandboxFile
 from gptbot.llm.claude_models import CHAT_EFFORTS, ClaudeModel
 from gptbot.llm.client import Message as ApiMessage
 from gptbot.llm.documents import document_part, text_of
@@ -2687,15 +2687,22 @@ async def _send_files(
             log.warning("code_file_failed", chat_id=message.chat_id, error=str(exc)[:200])
     if not made:
         return landed
-    photos = [one for one in made if one.is_image]
-    documents = [one for one in made if not one.is_image]
-    kinds = (photos, documents) if made[0].is_image else (documents, photos)
+    photos = [one for one in made if _is_photo(one)]
+    documents = [one for one in made if not _is_photo(one)]
+    kinds = (photos, documents) if _is_photo(made[0]) else (documents, photos)
     for group in kinds:
-        if len(group) > 1:
+        # An album is one upload, so together its files keep to one file's limit.
+        if len(group) > 1 and sum(len(one.data) for one in group) <= MAX_FILE_BYTES:
             caption = await _send_album(message, group, caption, landed)
-        elif group:
-            caption = await _send_file(message, group[0], caption, landed)
+            continue
+        for one in group:
+            caption = await _send_file(message, one, caption, landed)
     return landed
+
+
+def _is_photo(made: SandboxFile) -> bool:
+    """Whether a file goes as a photo: an image Telegram would not call too big for one."""
+    return made.is_image and len(made.data) <= FileSizeLimit.PHOTOSIZE_UPLOAD
 
 
 async def _send_album(
@@ -2717,11 +2724,11 @@ async def _send_album(
         mode = ParseMode.HTML if text else None
         media.append(
             InputMediaPhoto(one.data, caption=text, parse_mode=mode)
-            if one.is_image
+            if _is_photo(one)
             else InputMediaDocument(one.data, filename=one.name, caption=text, parse_mode=mode)
         )
     try:
-        sent = await reply_media_group(message, media)
+        sent = await reply_media_group(message, media, size=sum(len(one.data) for one in group))
     except BadRequest as exc:
         # A deleted question is reply_media_group's to handle, so this is
         # Telegram refusing the album: an SVG among photos, say.
@@ -2737,7 +2744,7 @@ async def _send_album(
     for one, carrier in zip(group, sent, strict=False):
         landed.append((one.name, carrier.message_id))
     for one in group:
-        _log_file_sent(message, one, "photo" if one.is_image else "document", album=len(group))
+        _log_file_sent(message, one, "photo" if _is_photo(one) else "document", album=len(group))
     return None
 
 
@@ -2748,17 +2755,17 @@ async def _send_file(
     landed: list[tuple[str, int | None]],
 ) -> str | None:
     """Send one file, a photo as a document if refused. The caption still to place, if any."""
-    kind = "photo" if made.is_image else "document"
+    kind = "photo" if _is_photo(made) else "document"
     try:
         try:
-            if made.is_image:
+            if kind == "photo":
                 sent = await reply_photo(message, made.data, caption=caption)
             else:
                 sent = await reply_document(message, made.data, filename=made.name, caption=caption)
         except BadRequest:
             # A question deleted meanwhile is reply_photo's to handle, so
             # this is Telegram refusing the photo itself.
-            if not made.is_image:
+            if kind != "photo":
                 raise
             kind = "document"
             sent = await reply_document(message, made.data, filename=made.name, caption=caption)

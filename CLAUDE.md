@@ -120,8 +120,13 @@ If a change makes one of these tests fail, the change is wrong.
    bear out the 31 to 91: on 2026-12-01 a /compare on Opus at high effort
    spent its whole 2,000-token budget thinking, so `LLM_CLAUDE_MAX_TOKENS`
    (2026-12-02) gives a reply more room on Claude than the OpenRouter cash
-   backstop allows, as an offset added to every budget sent there, widened
-   ones included. A view with a size of its own (`with_max_tokens`,
+   backstop allows. A starved attempt is asked again once with double
+   (`ModelChain._budget_for`, `_widened`), under `CLAUDE_MAX_TOKENS_CEILING`
+   (16,384), then handed on: each try can run a whole sandbox turn again.
+   As a fallback it has one try, at double if the head starved first.
+   Until 2026-12-17 the room was an offset under the shared 8,192 ceiling, so
+   6,000 became 8,000 and then 8,192, and the third try, billed, was all but
+   the second again. A view with a size of its own (`with_max_tokens`,
    `checked_by`) keeps it on Claude too. Unset, one `LLM_MAX_TOKENS` serves
    both APIs as before.
 
@@ -1689,7 +1694,9 @@ If a change makes one of these tests fail, the change is wrong.
   for a file only code can open, over a pin too. The note naming the files is
   for Claude alone and never stored. It names the folders and says to rerun
   the script: without that, models ran `find /` first, one turn hung for five
-  minutes, and one edit was done pixel by pixel. **A sandbox that is gone is
+  minutes, and one edit was done pixel by pixel. It also says never to open a
+  picture, which came back as 218,000 tokens of text once while drawing: a
+  precaution, since in two live pairs (2026-12-17) neither wording opened one. **A sandbox that is gone is
   not an error:** the request succeeds and every command in it fails, so
   `Workspace.lost` is read from the results and its rows are dropped, or every
   later turn would tell the chat Python is broken. An upload is deleted with
@@ -1724,7 +1731,10 @@ If a change makes one of these tests fail, the change is wrong.
   left one in the store for good. The handler writes the turn first, then
   sends at most `MAX_FILES`, an image as a photo and the rest as a document
   (two or more of a kind as one album since Phase 40d), through
-  `core/reply.py`; a failure is logged, never shown. Nothing about a
+  `core/reply.py`; a failure is logged, never shown. A file may be as big as
+  Telegram takes (50 MB, `MAX_FILE_BYTES`; 20 until 2026-12-17), and one over
+  10 MB gets a longer upload timeout. An album is one upload, so files over 50
+  MB together go one at a time, and an image over 10 MB goes as a document. Nothing about a
   file is stored in the conversation, with one exception: a reply that is
   only a file is an answer, not an `EmptyCompletion` (retried, the code would
   run again), sent captioned with the model tag and stored as `[file sent]`,

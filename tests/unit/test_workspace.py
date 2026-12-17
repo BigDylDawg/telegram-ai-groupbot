@@ -176,6 +176,14 @@ class TestTheRequest:
         assert frames[-1].workspace == Workspace(BOX)
 
 
+def test_the_note_says_never_to_open_a_picture_and_still_ends_by_standing_aside() -> None:
+    """One look at a picture cost $0.92 while drawing was being tested (2026-12-16)."""
+    note = workspace_note(["model.png"])
+
+    assert "never open, view, print or encode a picture" in note
+    assert note.endswith("Otherwise ignore this]")
+
+
 class TestTheUpload:
     async def test_it_goes_up_with_an_hour_to_live(self) -> None:
         seen: list[bytes] = []

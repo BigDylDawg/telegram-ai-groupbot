@@ -19,6 +19,7 @@ import httpx
 import httpx2
 import pytest
 from telegram import Chat, InputMediaDocument, InputMediaPhoto, Message
+from telegram.constants import FileSizeLimit
 from telegram.error import BadRequest, RetryAfter, TimedOut
 
 from gptbot.core import reply as reply_module
@@ -26,7 +27,7 @@ from gptbot.db.session import Database
 from gptbot.handlers import chat as chat_handler
 from gptbot.llm import claude as claude_module
 from gptbot.llm.chain import ModelChain
-from gptbot.llm.claude import MAX_FILE_BYTES, MAX_FILES, ClaudeClient
+from gptbot.llm.claude import MAX_FILE_BYTES, MAX_FILES, ClaudeClient, SandboxFile
 from gptbot.llm.client import OpenRouterClient
 from gptbot.llm.errors import LLMCreditExhausted, LLMError
 from gptbot.llm.image import IMAGE_TOOL
@@ -511,6 +512,9 @@ class TestDownloadAndDelete:
 
         assert len(api.calls) == 1
 
+    def test_the_limit_is_what_telegram_takes(self) -> None:
+        assert MAX_FILE_BYTES == FileSizeLimit.FILESIZE_UPLOAD
+
     async def test_a_missing_file_is_a_plain_failure(self) -> None:
         with pytest.raises(LLMError):
             await client_on(FilesApi(missing=True)).download("file_a")
@@ -670,6 +674,54 @@ class TestTheHandlerSendsThem:
 
 def events(recorder: RecordingLog) -> list[str]:
     return [event for _, event, _ in recorder.calls]
+
+
+def sized(kind: str, size: int, name: str = "a") -> SandboxFile:
+    return SandboxFile(name=name, mime_type=kind, data=bytes(size))
+
+
+class TestBigFiles:
+    """Up to what Telegram takes since 2026-12-17; 20 MB before."""
+
+    async def send(self, monkeypatch: pytest.MonkeyPatch, *files: SandboxFile) -> MagicMock:
+        client = client_on(FilesApi())
+        monkeypatch.setattr(client, "download", AsyncMock(side_effect=files))
+        sent = chat_message()
+        ids = tuple(f"file_{n}" for n in range(len(files)))
+        await chat_handler._send_files(sent, {chat_handler.CLAUDE_KEY: client}, ids)  # noqa: SLF001
+        return sent
+
+    async def test_one_gets_time_to_upload(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        sent = await self.send(monkeypatch, sized("application/zip", 30_000_000))
+
+        given = sent.reply_document.await_args.kwargs
+        assert (given["write_timeout"], given["read_timeout"]) == (60.0, 60.0)
+
+    async def test_an_image_too_big_for_a_photo_is_a_document(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent = await self.send(monkeypatch, sized("image/png", FileSizeLimit.PHOTOSIZE_UPLOAD + 1))
+
+        sent.reply_photo.assert_not_awaited()
+        sent.reply_document.assert_awaited_once()
+
+    async def test_files_too_big_together_go_one_at_a_time(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent = await self.send(
+            monkeypatch, *(sized("application/zip", 26_000_000, name) for name in "ab")
+        )
+
+        sent.reply_media_group.assert_not_awaited()
+        names = [call.kwargs["filename"] for call in sent.reply_document.await_args_list]
+        assert names == ["a", "b"]
+
+    async def test_a_big_album_gets_time_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        sent = await self.send(
+            monkeypatch, *(sized("application/zip", 15_000_000, name) for name in "ab")
+        )
+
+        assert sent.reply_media_group.await_args.kwargs["write_timeout"] == 60.0
 
 
 class TestSeveralGoAsAnAlbum:
