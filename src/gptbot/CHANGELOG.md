@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.2
+
+- If I make more files than I can send at once, I tell you some were left out, and you can ask for them. When I redo a file in the same go, you get the newest version.
+
 ## 2026.12.17.1
 
 - If a file I made for you can't be sent, I tell you now, and you can ask me for it again or for a smaller one. Until now it just never showed up.

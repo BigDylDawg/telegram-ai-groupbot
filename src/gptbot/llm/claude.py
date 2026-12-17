@@ -93,7 +93,7 @@ from gptbot.llm.providers import claude_entry, claude_model_id, is_claude
 from gptbot.llm.reminder import REMINDER_TOOL_NAME
 from gptbot.llm.search import MAX_SEARCHES, SEARCH_TOOL_NAME, Citation, ToolCall
 from gptbot.llm.stream import ContentDelta, StreamFinished
-from gptbot.llm.workspace import UPLOAD_PART, Workspace, safe_name, without_uploads
+from gptbot.llm.workspace import CODE_RULE, UPLOAD_PART, Workspace, safe_name, without_uploads
 from gptbot.log import get_logger
 
 log = get_logger(__name__)
@@ -765,6 +765,10 @@ class ClaudeClient:
                 blocked=self._blocked_domains,
                 dynamic=known is None or known.dynamic_tools,
             )
+            if system and any(tool["name"] == CODE_TOOL_NAME for tool in params["tools"]):
+                # By the tool list alone, as an answer whose tools are taken
+                # back must open with the same bytes as the request before it.
+                system[0]["text"] += f"\n\n{CODE_RULE}"
             if withdraw:
                 # After the last user turn and past both breakpoints, so the
                 # request matches the one before it up to the current turn.
@@ -1206,6 +1210,13 @@ class ClaudeClient:
         except anthropic.APIError as exc:
             raise self._files_error(exc) from exc
         return SandboxFile(name=meta.filename, mime_type=meta.mime_type, data=data)
+
+    async def file_name(self, file_id: str) -> str:
+        """The name code execution gave a file. LLMError on any failure."""
+        try:
+            return (await self._client.files.retrieve_metadata(file_id)).filename
+        except anthropic.APIError as exc:
+            raise self._files_error(exc) from exc
 
     async def delete(self, file_id: str) -> None:
         """Remove a file from the store once the turn is over. LLMError on failure."""

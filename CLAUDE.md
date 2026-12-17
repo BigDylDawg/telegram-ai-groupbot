@@ -1694,10 +1694,11 @@ If a change makes one of these tests fail, the change is wrong.
   for a file only code can open, over a pin too. The note naming the files is
   for Claude alone and never stored. It names the folders and says to rerun
   the script: without that, models ran `find /` first, one turn hung for five
-  minutes, and one edit was done pixel by pixel. It also says never to open a
-  picture: the sandbox's `view` command returns one as base64 text, about 1.3
-  tokens a byte, which every later step reads again (probed 2026-12-17). Only a
-  follow-up carries the note, so a first request has no such guard.
+  minutes, and one edit was done pixel by pixel. Never opening a
+  picture is said to every request that carries the code tool, first ones
+  included, by `workspace.CODE_RULE` after the system prompt, where it is
+  cached: the sandbox's `view` command returns one as base64 text, about 1.3
+  tokens a byte, which every later step reads again (probed 2026-12-17).
   `claude_code_ran` logs each turn's results by tool and size, never content: a
   picture opened reads `view:image` there. **A sandbox that is gone is
   not an error:** the request succeeds and every command in it fails, so
@@ -1737,7 +1738,10 @@ If a change makes one of these tests fail, the change is wrong.
   `core/reply.py`; one that does not arrive is said in one message after
   the rest (`chat/unsent.py`, the owner's choice on 2026-12-17; only logged until
   then), giving no reason but size, and its name is kept with the sandbox so
-  "send it again" finds it. A file may be as big as
+  "send it again" finds it. Over `MAX_FILES` the newest of each name counts,
+  since a script run again writes its file again, and what is left out is said
+  too. A reply that was only files, none of which arrived, is stored as
+  `[file could not be sent]`. A file may be as big as
   Telegram takes (50 MB, `MAX_FILE_BYTES`; 20 until 2026-12-17), and one over
   10 MB gets a longer upload timeout. An album is one upload, so files over 50
   MB together go one at a time, and an image over 10 MB goes as a document. Nothing about a

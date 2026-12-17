@@ -45,6 +45,7 @@ def notes_the_bot_writes() -> list[str]:
         chime.NEW,
         chat_handler.IMAGE_MARKER,
         chat_handler.FILE_NOTE,
+        chat_handler.FILE_LOST_NOTE,
         chat_handler.links_note(["https://example.com/a"]),
         chat_handler.STEER_START,
         chat_handler.STEER_END,

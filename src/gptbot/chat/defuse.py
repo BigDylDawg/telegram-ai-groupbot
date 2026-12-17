@@ -58,6 +58,7 @@ NOTES: tuple[str, ...] = (
     "The reminder this asked for",
     "attached PDF:",
     "file sent]",
+    "file could not be sent]",
     "Links in this message",
     "Steer for this answer",
     "End of steer]",

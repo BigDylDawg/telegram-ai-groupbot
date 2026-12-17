@@ -40,6 +40,7 @@ from gptbot.llm.image import IMAGE_TOOL
 from gptbot.llm.reminder import REMINDER_TOOL
 from gptbot.llm.search import SEARCH_TOOL
 from gptbot.llm.stream import ContentDelta, StreamFinished
+from gptbot.llm.workspace import CODE_RULE
 from tests.unit.test_claude_client import (
     HEAD,
     MESSAGES,
@@ -121,6 +122,23 @@ class TestTheToolIsOffered:
         )
 
         assert server.requests[0]["tools"][-1]["name"] == "code_execution"
+
+    async def test_with_the_rule_about_pictures_after_the_system_prompt(self) -> None:
+        """On every such request, a first one included, and in an answer whose tools
+        are taken back, which must open with the same bytes to read the cache."""
+        server = Server(message([text("Hi.")]), message([text("Hi.")]), message([text("Hi.")]))
+        client = client_on(server, code_execution=True)
+        asked = [{"role": "system", "content": "Be brief."}, *MESSAGES[-1:]]
+        options: dict[str, Any] = {"max_tokens": 2000, "effort": "low"}
+
+        await client.complete(HEAD, asked, tools=[SEARCH_TOOL], **options)
+        await client.complete(HEAD, asked, tools=[SEARCH_TOOL], withdraw=True, **options)
+        await client.complete(HEAD, asked, **options)
+
+        first, withdrawn, bare = (request["system"] for request in server.requests)
+        assert first[0]["text"] == f"Be brief.\n\n{CODE_RULE}"
+        assert withdrawn == first
+        assert bare[0]["text"] == "Be brief."
 
     async def test_never_when_off(self) -> None:
         server = Server(message([text("Hi.")]))
@@ -620,9 +638,10 @@ def chat_message(**sends: Any) -> MagicMock:
 class MixedFilesApi(FilesApi):
     """A FilesApi whose files differ in type, by ID, each named after its ID."""
 
-    def __init__(self, mimes: dict[str, str]) -> None:
+    def __init__(self, mimes: dict[str, str], names: dict[str, str] | None = None) -> None:
         super().__init__()
         self.mimes = mimes
+        self.names = names or {}
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         file_id = request.url.path.removesuffix("/content").rsplit("/", 1)[-1]
@@ -631,7 +650,7 @@ class MixedFilesApi(FilesApi):
         if request.url.path.endswith("/content"):
             return response
         body = json.loads(response.content)
-        body["filename"] = f"{file_id}.out"
+        body["filename"] = self.names.get(file_id, f"{file_id}.out")
         return httpx2.Response(200, json=body)
 
 
@@ -657,12 +676,12 @@ class TestTheHandlerSendsThem:
         # Deleting is the sandbox's job, whatever happens here.
         assert all(method == "GET" for method, _ in api.calls)
 
-    async def test_at_most_max_files_in_the_order_written(self) -> None:
-        api = FilesApi()
-        sent = chat_message()
+    async def test_at_most_max_files_in_the_order_written_and_the_rest_are_said(self) -> None:
         ids = tuple(f"file_{n}" for n in range(MAX_FILES + 2))
+        api = MixedFilesApi(dict.fromkeys(ids, "image/png"))
+        sent = chat_message()
 
-        await chat_handler._send_files(  # noqa: SLF001
+        done = await chat_handler._send_files(  # noqa: SLF001
             sent, {chat_handler.CLAUDE_KEY: client_on(api)}, ids
         )
 
@@ -670,6 +689,24 @@ class TestTheHandlerSendsThem:
         sent.reply_photo.assert_not_awaited()
         fetched = [path for _, path in api.calls if path.endswith("/content")]
         assert fetched == [f"/v1/files/{file_id}/content" for file_id in ids[:MAX_FILES]]
+        assert told(sent) == (
+            "I can send 4 files at a time, so I left out 2 more that I made. Ask me for them."
+        )
+        assert [name for name, where in done.files if where is None] == ["file_4.out", "file_5.out"]
+
+    async def test_a_file_written_twice_counts_once_and_the_newest_goes(self) -> None:
+        """A script run again leaves its first try under the same name."""
+        ids = tuple(f"file_{n}" for n in range(MAX_FILES + 1))
+        api = MixedFilesApi(dict.fromkeys(ids, "text/csv"), names={"file_4": "file_0.out"})
+        sent = chat_message()
+
+        await chat_handler._send_files(  # noqa: SLF001
+            sent, {chat_handler.CLAUDE_KEY: client_on(api)}, ids
+        )
+
+        fetched = [path.split("/")[3] for _, path in api.calls if path.endswith("/content")]
+        assert fetched == ["file_4", "file_1", "file_2", "file_3"]
+        sent.reply_text.assert_not_awaited()
 
     async def test_anything_else_goes_as_a_named_document(self) -> None:
         api = FilesApi(mime="text/csv")
@@ -744,7 +781,7 @@ class TestAFileThatDoesNotArrive:
 
     async def send(
         self, monkeypatch: pytest.MonkeyPatch, sent: MagicMock, *files: Any, **options: Any
-    ) -> list[tuple[str, int | None]]:
+    ) -> Any:
         client = client_on(FilesApi())
         monkeypatch.setattr(client, "download", AsyncMock(side_effect=files))
         ids = tuple(f"file_{n}" for n in range(len(files)))
@@ -771,7 +808,8 @@ class TestAFileThatDoesNotArrive:
             "Ask and I will try to make it smaller."
         )
         # Named for a follow-up all the same: it is still in the sandbox.
-        assert kept == [("a.csv", 5), ("big.zip", None)]
+        assert kept.files == [("a.csv", 5), ("big.zip", None)]
+        assert kept.arrived
 
     async def test_nothing_is_said_when_all_arrive(self, monkeypatch: pytest.MonkeyPatch) -> None:
         sent = chat_message()
@@ -826,8 +864,10 @@ class TestAFileThatDoesNotArrive:
                 Unsent(),
                 Unsent(),
                 Unsent("a", unsure=True),
+                Unsent("b", left_out=True),
             ],
             MAX_FILE_BYTES,
+            MAX_FILES,
         )
 
         assert text.splitlines() == [
@@ -835,6 +875,7 @@ class TestAFileThatDoesNotArrive:
             "50 MB. Ask and I will try to make them smaller.",
             "I made 2 files but could not send them. Ask me for them again.",
             "A file I made may not have arrived. If you do not see it, ask me for it again.",
+            "I can send 4 files at a time, so I left out 1 more that I made. Ask me for it.",
         ]
 
 
@@ -1295,6 +1336,19 @@ class TestAReplyThatIsOnlyAFile:
         assert question.content.endswith("chart our scores")
         assert answered.content == chat_handler.FILE_NOTE
         assert [row.kind for row in await rows(database)] == ["reply"]
+
+    async def test_history_says_so_when_none_of_its_files_arrived(
+        self, database: Database, sent: list[tuple[str, Any]]
+    ) -> None:
+        """Until 2026-12-17 it still said one was sent, and the model repeated that."""
+        context = coding_context(CodingChain(), database, FilesApi(missing=True))
+
+        await chat_handler.respond(make_update(context.bot, "chart our scores"), context)
+
+        _, answered = await stored(database)
+        assert answered.content == chat_handler.FILE_LOST_NOTE
+        assert answered.model == HEAD
+        assert [kind for kind, _ in sent] == ["text"]
 
     async def test_with_words_the_words_carry_the_tag_and_history_keeps_only_them(
         self, database: Database, sent: list[tuple[str, Any]]

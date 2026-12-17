@@ -228,6 +228,9 @@ IMAGE_MARKER = "[attached image:"
 # a reply with words keeps only the words, which say what was made. The system
 # prompt tells the model never to write it.
 FILE_NOTE = "[file sent]"
+# The same, once none of its files arrived. Until 2026-12-17 history went on
+# saying it was sent, so the model told whoever asked that they had it.
+FILE_LOST_NOTE = "[file could not be sent]"
 
 NOTHING_TO_RETRY = "There is nothing to retry yet. /retry redoes the latest reply in this chat."
 CANNOT_RETRY_IMAGE = (
@@ -1394,7 +1397,7 @@ async def _answer(
                 speaker=speaker,
                 telegram_message_id=message.message_id,
             )
-            await history.append(
+            answered = await history.append(
                 db,
                 chat_id=message.chat_id,
                 role="assistant",
@@ -1425,15 +1428,16 @@ async def _answer(
         # After the record: uploads are slow, and one that fails or is cut
         # short by a deploy must not cost the history and the bill of an
         # answer that is already on screen.
-        delivered = await _send_files(
+        sent = await _send_files(
             message, bot_data, generated.files, caption=generated.caption, typing=typing
         )
+        await _note_lost_files(message, bot_data, answered, generated, sent)
         await _keep_workspace(
             message,
             bot_data,
             generated.workspace,
             box,
-            uploaded + delivered,
+            uploaded + sent.files,
             _user_id(message),
             sent_by=(_author_id(author), uploaded),
         )
@@ -2649,6 +2653,64 @@ async def _delete_files(bot_data: dict[str, Any], chat_id: int, written: list[st
             log.warning("code_file_not_deleted", chat_id=chat_id, error=str(exc)[:200])
 
 
+@dataclass(frozen=True)
+class _Sent:
+    """What became of a reply's files."""
+
+    # Each by name and the message it is in, None for one that did not arrive:
+    # it is still in the sandbox, so being asked for it again finds it.
+    files: list[tuple[str, int | None]]
+    # Whether any is in the chat, or may be.
+    arrived: bool = False
+
+
+async def _note_lost_files(
+    message: Message,
+    bot_data: dict[str, Any],
+    answered: StoredMessage,
+    generated: _Generated,
+    sent: _Sent,
+) -> None:
+    """Correct the stored turn of a reply that was only files, when none arrived.
+
+    After the sending, since the turn is on record before it. A reply with
+    words keeps only its words, which are in the chat.
+    """
+    if generated.answer or not generated.files or sent.arrived:
+        return
+    database = cast(Database, bot_data[DB_KEY])
+    try:
+        async with database.session() as db:
+            row = await db.get(StoredMessage, answered.id)
+            if row is None or not row.content.endswith(FILE_NOTE):
+                return  # A /reset landed meanwhile.
+            lost = f"{row.content.removesuffix(FILE_NOTE)}{FILE_LOST_NOTE}"
+            await history.replace_reply(db, row.id, lost, model=row.model)
+    except SQLAlchemyError as exc:
+        log.warning("lost_file_not_noted", chat_id=message.chat_id, error=str(exc)[:200])
+
+
+async def _choose_files(
+    client: ClaudeClient, files: tuple[str, ...]
+) -> tuple[list[str], list[Unsent]]:
+    """Which of more than MAX_FILES to send, and those left out.
+
+    A script run again writes its file again, under a new ID and the same
+    name, so only the newest of each name counts: otherwise the first, worse
+    version was sent and the fixed one was what was left out.
+    """
+    newest: dict[str, tuple[str, str | None]] = {}
+    for file_id in files:
+        try:
+            name: str | None = await client.file_name(file_id)
+        except LLMError:
+            name = None
+        newest[name or file_id] = (file_id, name)
+    chosen = list(newest.values())
+    left = [Unsent(name=name, left_out=True) for _, name in chosen[MAX_FILES:]]
+    return [file_id for file_id, _ in chosen[:MAX_FILES]], left
+
+
 async def _send_files(
     message: Message,
     bot_data: dict[str, Any],
@@ -2656,14 +2718,14 @@ async def _send_files(
     *,
     caption: str | None = None,
     typing: TypingIndicator | None = None,
-) -> list[tuple[str, int | None]]:
+) -> _Sent:
     """Send what code execution wrote for the answer, after the turn is on record.
 
     Phase 20, PROJECT_PLAN.md 5.11. One that does not arrive is said so in a
     single message after the rest (chat/unsent.py), and logged: until
     2026-12-17 it was only logged. An image goes as a photo; anything else, or a
     photo Telegram refuses, as a document. At most MAX_FILES, the first
-    written, each downloaded before any is sent. Deleting is `_sandbox`'s
+    written (_choose_files), each downloaded before any is sent. Deleting is `_sandbox`'s
     job, not this one's. The file's name is the model's, so it is not logged.
 
     Two or more of a kind go as one album (Phase 40d): photos with photos,
@@ -2676,21 +2738,27 @@ async def _send_files(
 
     `caption` (HTML) goes on the first file that lands: the model tag, on a
     reply that is only files. `typing` is stopped first, since such a reply
-    sent no message to clear it. Returns each file by name and the message it
-    is in, None for one that did not arrive: it is still in the sandbox, so
-    being asked for it again finds it.
+    sent no message to clear it.
     """
     landed: list[tuple[str, int | None]] = []
     unsent: list[Unsent] = []
     client = bot_data.get(CLAUDE_KEY)
     if not files or not isinstance(client, ClaudeClient):
-        return landed
+        return _Sent(landed)
     if typing is not None:
         await typing.stop()
+    chosen = list(files)
     if len(files) > MAX_FILES:
-        log.info("code_files_capped", chat_id=message.chat_id, written=len(files), sent=MAX_FILES)
+        chosen, unsent = await _choose_files(client, files)
+        log.info(
+            "code_files_capped",
+            chat_id=message.chat_id,
+            written=len(files),
+            sent=len(chosen),
+            left_out=len(unsent),
+        )
     made: list[SandboxFile] = []
-    for file_id in files[:MAX_FILES]:
+    for file_id in chosen:
         try:
             made.append(await client.download(file_id))
         except LLMFileTooBig as exc:
@@ -2711,7 +2779,10 @@ async def _send_files(
             caption = await _send_file(message, one, caption, landed, unsent)
     if unsent:
         await _say_unsent(message, unsent, caption)
-    return landed + [(one.name, None) for one in unsent if one.name]
+    return _Sent(
+        landed + [(one.name, None) for one in unsent if one.name],
+        arrived=bool(landed) or any(one.unsure for one in unsent),
+    )
 
 
 async def _say_unsent(message: Message, unsent: list[Unsent], caption: str | None) -> None:
@@ -2720,7 +2791,7 @@ async def _say_unsent(message: Message, unsent: list[Unsent], caption: str | Non
     `caption` is the model tag of a reply that was only files, when none landed
     to carry it.
     """
-    text = notice(unsent, MAX_FILE_BYTES)
+    text = notice(unsent, MAX_FILE_BYTES, MAX_FILES)
     try:
         if caption:
             await reply(message, f"{text}\n\n{caption}", parse_mode=ParseMode.HTML)
@@ -3255,10 +3326,12 @@ async def _redo(
             chatter_lines=chatter_note.kept,
             retry=True,
         )
-        delivered = await _send_files(
+        sent = await _send_files(
             message, bot_data, generated.files, caption=generated.caption, typing=typing
         )
-        await _keep_workspace(message, bot_data, generated.workspace, box, delivered, asker)
+        if replaced:
+            await _note_lost_files(message, bot_data, answered, generated, sent)
+        await _keep_workspace(message, bot_data, generated.workspace, box, sent.files, asker)
 
 
 def redone_content(previous: str, generated: _Generated) -> str:

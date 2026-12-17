@@ -18,20 +18,28 @@ class Unsent:
 
     `name` is None when not even that could be read, and `size` is set only
     when size is the reason. `unsure` is for a send that failed on the way,
-    which may have landed all the same.
+    which may have landed all the same. `left_out` is one over the number sent
+    at a time, never tried.
     """
 
     name: str | None = None
     size: int | None = None
     unsure: bool = False
+    left_out: bool = False
 
 
 def _megabytes(size: int) -> str:
     return f"{math.ceil(size / 1_000_000)} MB"
 
 
-def notice(files: Sequence[Unsent], limit: int) -> str:
-    """The message for `files`, one sentence or two per reason, `limit` in bytes."""
+def notice(files: Sequence[Unsent], limit: int, at_once: int) -> str:
+    """The message for `files`, one sentence or two per reason.
+
+    `limit` is the biggest file Telegram takes, in bytes, and `at_once` how
+    many are sent for one reply.
+    """
+    left = sum(one.left_out for one in files)
+    files = [one for one in files if not one.left_out]
     big = [one.size for one in files if one.size is not None]
     unsure = sum(one.unsure for one in files if one.size is None)
     failed = len(files) - len(big) - unsure
@@ -56,5 +64,11 @@ def notice(files: Sequence[Unsent], limit: int) -> str:
         lines.append(
             f"{unsure} files I made may not have arrived. If you do not see them, "
             "ask me for them again."
+        )
+    if left:
+        them = "it" if left == 1 else "them"
+        lines.append(
+            f"I can send {at_once} files at a time, so I left out {left} more that I made. "
+            f"Ask me for {them}."
         )
     return "\n".join(lines)

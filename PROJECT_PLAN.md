@@ -3790,14 +3790,17 @@ second photo answered from the others. Four photos added about 6,400 tokens.
    be asked again with the same budget.
 2. **Big files.** A file from the sandbox may be 50 MB, what Telegram takes, not
    20. One over 10 MB gets an upload timeout set by its size.
-3. **The sandbox note** says never to open a picture. The sandbox's `view`
-   command returns one as base64 text: a 12,420 byte PNG came back as 16,603
-   characters. Every step after it reads that again.
+3. **Never open a picture** is said after the system prompt to every request
+   that carries the code tool. The sandbox's `view` command returns one as
+   base64 text: a 12,420 byte PNG came back as 16,603 characters. Every step
+   after it reads that again.
 4. **Files that do not arrive are said** in the chat, the owner's choice, in one
-   message after the rest (`chat/unsent.py`): too big, failed, or perhaps sent.
+   message after the rest (`chat/unsent.py`): too big, failed, perhaps sent, or
+   over the four sent at a time. History says so too when they were the whole
+   reply.
 5. **`claude_code_ran`** logs what each turn's code returned, by tool and size.
 
-Not settled: how often a picture is opened with the note and without it (two
+Not settled: how often a picture is opened with the rule and without it (two
 live pairs opened none either way), and whether more room lets a starved reply
 finish. Neither is seen live yet.
 
