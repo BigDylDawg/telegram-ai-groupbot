@@ -33,6 +33,7 @@ from gptbot.chat import memories as remembered
 from gptbot.chat import recall as recollection
 from gptbot.chat import session as conversation
 from gptbot.chat.defuse import defuse
+from gptbot.chat.depth import asks_to_think_hard
 from gptbot.chat.persona import CUSTOM_KEY, VOICE_KEYS, Custom
 from gptbot.chat.persona import voice as persona_voice
 from gptbot.chat.receipts import Receipts, link_base
@@ -135,6 +136,8 @@ RICH_KEY = "rich_math"
 RICH_REPLIES_KEY = "rich_replies"
 # Whether a slow streamed reply says what it is doing (Phase 47, PROGRESS_LINES).
 PROGRESS_KEY = "progress_lines"
+# The Claude effort "think hard" asks for, None when off (Phase 48).
+THINK_HARD_KEY = "think_hard_effort"
 VISION_KEY = "vision_models"
 CATALOGUE_KEY = "catalogue"
 FLEX_KEY = "flex_routes"
@@ -1103,6 +1106,9 @@ class _Turn:
     # 29), or None. When set it has replaced the pin, so `pinned` is None
     # unless the name was the pin's.
     named: str | None = None
+    # Whether Claude entries were given the effort "think hard" asks for (Phase
+    # 48). Which model leads is settled later: a link or a file may change it.
+    hard: bool = False
 
 
 async def _answer(
@@ -1137,7 +1143,12 @@ async def _answer(
     prompt = defuse(prompt)
     question = prompt
     try:
-        turn = await _prepare(message, bot_data, opening=names.opening_name(prompt, bot_username))
+        turn = await _prepare(
+            message,
+            bot_data,
+            opening=names.opening_name(prompt, bot_username),
+            hard=asks_to_think_hard(prompt),
+        )
     except BaseException:
         await _abandon(speaking)
         raise
@@ -1384,6 +1395,7 @@ async def _answer(
             typing,
             stream_enabled=stream_enabled,
             receipts=receipts,
+            hard=turn.hard,
         )
         if generated is None:
             return
@@ -1460,6 +1472,7 @@ async def _prepare(
     *,
     notify: bool = True,
     opening: str | None = None,
+    hard: bool = False,
 ) -> _Turn | None:
     """Read the chat's history and choices, then apply the budget and the pin.
 
@@ -1472,6 +1485,9 @@ async def _prepare(
     (llm/names.py), passed by a message's turn only. When it names a model
     this chat can reach, that model leads this turn instead of the pin
     (Phase 29), applied here after the budget wall so it cannot pass it.
+
+    `hard` is whether the message asked for its answer to be thought through
+    (chat/depth.py): Claude's effort for this turn, over the chat's own.
     """
     # cast, not an isinstance assert: bot_data is untyped, and pinning the
     # handler to a concrete class buys nothing at runtime while making it
@@ -1620,6 +1636,12 @@ async def _prepare(
     chain = chain.for_chat(message.chat_id)
     if effort is not None:
         chain = chain.with_claude_effort(effort)
+    deeper = bot_data.get(THINK_HARD_KEY)
+    if hard := hard and isinstance(deeper, str):
+        usual, chain = chain, chain.thinking_hard(deeper)
+        hard = chain is not usual
+        if not hard:
+            log.info("think_hard", chat_id=message.chat_id, applied=False, reason="already")
 
     return _Turn(
         chain=chain,
@@ -1634,6 +1656,7 @@ async def _prepare(
         images_today=images_today,
         drawings_today=drawings_today,
         named=named,
+        hard=hard,
     )
 
 
@@ -2319,6 +2342,7 @@ async def _generate(
     *,
     stream_enabled: bool,
     receipts: Receipts | None = None,
+    hard: bool = False,
 ) -> _Generated | None:
     """Run the chain and put the answer in front of the user.
 
@@ -2338,6 +2362,12 @@ async def _generate(
         nonlocal image
         await _send_image(message, bot_data, drawn, typing)
         image = drawn
+
+    if hard:
+        # Only Claude entries were given the effort, so it is theirs to claim.
+        hard = is_claude(chain.primary)
+        reason = None if hard else "another model leads"
+        log.info("think_hard", chat_id=message.chat_id, applied=hard, reason=reason)
 
     try:
         tokens: TokenUsage | None
@@ -2362,6 +2392,7 @@ async def _generate(
                 rich=_rich(bot_data),
                 replies=_rich_replies(bot_data),
                 progress=bool(bot_data.get(PROGRESS_KEY, False)),
+                hard=hard,
             )
         else:
             completion = await chain.complete(payload)
@@ -3225,12 +3256,16 @@ async def _redo(
     if steer is not None:
         content = f"{content}\n\n{steer_note(steer)}"
 
-    turn = await _prepare(message, bot_data)
+    # "/retry think hard" wants the same model to try harder, not another one.
+    harder = steer is not None and asks_to_think_hard(steer)
+    asked_hard = harder or asks_to_think_hard(recollection.own_words(asked))
+    turn = await _prepare(message, bot_data, hard=asked_hard)
     if turn is None:
         return
 
     chain = turn.chain
-    if answered.model is not None and not (links and is_claude(answered.model)):
+    again = bool(links) or (harder and turn.hard)
+    if answered.model is not None and not (again and is_claude(answered.model)):
         # The model that just answered would most likely say the same thing
         # again. Unchanged when it is the only one left, or a router's pick.
         # Never Claude on a link turn: it may answer again, having read it.
@@ -3299,6 +3334,7 @@ async def _redo(
             typing,
             stream_enabled=stream_enabled,
             receipts=receipts,
+            hard=turn.hard,
         )
         if generated is None:
             return
@@ -3369,6 +3405,7 @@ async def _stream_reply(
     rich: bool = False,
     replies: bool = False,
     progress: bool = False,
+    hard: bool = False,
 ) -> tuple[
     str,
     str | None,
@@ -3447,6 +3484,9 @@ async def _stream_reply(
     # Recall marks out as they arrive, never on screen even for a moment.
     marks = receipts.filter()
     work = Progress()
+    if hard:
+        # No tool to name, and the longest silence of all.
+        work.started("think")
 
     async def show_work() -> None:
         # The typing indicator goes on beside a line of its own: nothing of the

@@ -3847,6 +3847,38 @@ Acceptance: `tests/unit/test_progress.py`. Checked live on 2026-12-17 with one
 replies that ran code several times: a line in a message of its own and one
 under the text, and nothing left of either.
 
+### 5.35 Phase 48: "think hard", and time for a whole reply
+
+`LLM_THINK_HARD_EFFORT`, `high` or `xhigh`, empty (off) by default
+(`chat/depth.py`, `ModelChain.thinking_hard`).
+
+- "think hard" counts only at the start of a message (after an @mention or a
+  model's name) or at its end, and not when it is told of somebody ("made me
+  think hard"). The text is stored and sent as written.
+- That turn's Claude entries get the effort, over `/effort`, and
+  `CLAUDE_MAX_TOKENS_CEILING` of room. Never lower than the chat already has.
+  With no room left to double, a starved reply is handed on after one try.
+- Open to anyone allowlisted. Never a chime or `/compare`. A `/retry` of such a
+  question keeps it, and `/retry think hard` may be answered by the same model.
+- Progress lines, where on, say "Thinking hard..." after the usual 6 seconds.
+
+Measured on Opus 5.5, 2026-12-17, thinking tokens at medium, high and xhigh:
+805, 1,204, 3,330 and 672, 749, 2,197 on open questions (cost about doubled at
+xhigh); 8,206, 9,586, 10,575 on a scheduling puzzle ($0.18, $0.21, $0.23); 347,
+327, 385 on an easy one. The second bill split and the schedules checked out at
+every level, so what more thinking buys in quality is not shown.
+
+**Time for a whole reply.** A Claude reply that is not streamed was given a flat
+`LLM_TIMEOUT_SECONDS` to finish, and a longer one was billed, never shown and
+never counted. `ClaudeClient._patience` waits 60 seconds plus the output budget
+at 30 tokens a second, 600 at most. It is not streamed instead because a
+streamed reply carries what a declined model wrote before another took over. One
+that still runs out of time is billed and uncounted as before: its cost is never
+returned.
+
+Acceptance: `tests/unit/test_think_hard.py` and the timeout tests in
+`test_claude_client.py`.
+
 ## 6. Risks
 
 | Risk | Handling |

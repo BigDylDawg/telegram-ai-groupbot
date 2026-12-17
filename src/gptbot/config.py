@@ -100,6 +100,11 @@ class Settings(BaseSettings):
     # thinking tokens at every level, so it moves cost and length very little.
     # LLM_REASONING_EFFORT keeps governing OpenRouter entries.
     llm_claude_effort: ClaudeEffort = "medium"
+    # What "think hard" in a message asks of Claude, for that reply alone, with
+    # the most room a reply can have. Unset, the words are only words. "high"
+    # was barely more than medium on Opus 5.5 and "xhigh" two to four times the
+    # thinking on open questions (2026-12-17).
+    llm_think_hard_effort: Literal["high", "xhigh"] | None = None
     # A reply's output budget on a Claude entry, which may be larger than
     # LLM_MAX_TOKENS. That one is a cash backstop for OpenRouter; Claude draws
     # on subscription credit, and live Opus at high effort spent a whole
@@ -302,11 +307,15 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "owner_user_id", "llm_claude_max_tokens", "chime_history_tokens", mode="before"
+        "owner_user_id",
+        "llm_claude_max_tokens",
+        "llm_think_hard_effort",
+        "chime_history_tokens",
+        mode="before",
     )
     @classmethod
     def _blank_owner_is_none(cls, value: object) -> object:
-        """A blank optional number (OWNER_USER_ID=) means unset, as .env.example ships it.
+        """A blank optional setting (OWNER_USER_ID=) means unset, as .env.example ships it.
 
         Without this the empty string reaches int parsing and the bot never starts.
         """

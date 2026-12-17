@@ -28,6 +28,7 @@ LABELS: dict[Work, str] = {
     "code": "Running code",
     "search": "Searching the web",
     "read": "Reading the page",
+    "think": "Thinking hard",
 }
 
 

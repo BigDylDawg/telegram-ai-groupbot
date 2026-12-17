@@ -696,7 +696,21 @@ If a change makes one of these tests fail, the change is wrong.
   Low, medium, high, or auto for `LLM_CLAUDE_EFFORT`; owner or group admin.
   Never `xhigh` or `max`, which spend a reply's room on thinking. Applied in
   `_prepare` as a view (`with_claude_effort`), so jobs and the chime check
-  keep their own. A change costs the chat one cold cache prefix.
+  keep their own. A change costs no cache: probed 2026-12-17 on Opus 5.5,
+  Fable 5.2 and Haiku 5.5, a request at another effort read all of it, both
+  ways, though the API's docs say to expect otherwise.
+- **"think hard" raises one reply** (Phase 48, PROJECT_PLAN.md 5.35,
+  `LLM_THINK_HARD_EFFORT`, off by default, `chat/depth.py`). At the start or end
+  of a message only, never in passing. It may be `xhigh`, unlike `/effort`,
+  because it is one reply somebody asked for and it gets
+  `CLAUDE_MAX_TOKENS_CEILING` of room with it; `high` was barely more than
+  medium on Opus 5.5. Open to anyone allowlisted. Claude entries only; never a
+  chime or `/compare`. Logged `think_hard`, never the text.
+- **A whole Claude reply is waited for by its room** (`ClaudeClient._patience`,
+  2026-12-17): 60 seconds plus `max_tokens` at 30 a second, 600 at most. A flat
+  120 would lose a long `/compare` answer or chime, billed and in no total. Do not
+  stream them instead: a stream carries what a declined model wrote before
+  another took over, which a whole reply leaves out.
 - Attribute every user turn with `Name (@handle, id N, lang, premium, role):`,
   in direct chats as well as groups. The ID is the part that identifies:
   display names are neither unique within a group nor stable between turns. It

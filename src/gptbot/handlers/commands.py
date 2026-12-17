@@ -135,7 +135,7 @@ touch them. /forgetme deletes the ones of you.
 Questions about current events, prices or anything recent can be looked up on
 the web, and a searched reply lists its sources underneath. /search off stops
 that in this chat.
-{pictures}{files}
+{pictures}{files}{harder}
 Replies come from a chain of models on OpenRouter. When the pool is busy a
 reply can take a few seconds longer than usual, or fall back to another model.
 /model pins which one leads here; the rest of the chain still catches a
@@ -164,6 +164,13 @@ a change to a file or chart from the last day, or reply to one, and that file
 is changed. Those files stay in
 Anthropic's sandbox for up to 30 days and cannot be deleted sooner: /reset or
 /forgetme only makes the bot lose its way back to them.
+"""
+
+
+# Shown only while "think hard" does something (Phase 48).
+HARDER = """
+For a tricky question, start or end your message with "think hard" and Claude
+puts more thought into that one reply. It takes longer.
 """
 
 
@@ -205,6 +212,7 @@ def help_text(bot_data: dict[str, Any], *, owner: bool = False) -> str:
         days=keep_days(bot_data),
         pictures=pictures,
         files=FILES if opens else "",
+        harder=HARDER if bot_data.get(chat_handler.THINK_HARD_KEY) else "",
         notes=noted,
         owner=OWNER_ONLY_HELP if owner else "",
     )

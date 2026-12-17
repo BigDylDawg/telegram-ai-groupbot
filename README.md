@@ -272,11 +272,12 @@ them removed the bot runs on a single free model and reads no images.
 | `LLM_PREFER_FLEX` | `false` | Ask for each model's flex tier first (about half price, lower priority) wherever its own provider offers one at the same quality, falling back to the standard endpoint. Covers the chain and pinned models; an hourly job reads which have one |
 | `LLM_REASONING_EFFORT` | `low` | Hidden thinking before each reply: `low`, `medium` or `high`. Mostly a cost setting: see [Cost](#cost) |
 | `LLM_MAX_TOKENS` | `4000` | Output budget per reply, in tokens. Never below 600; above 8192 counts as 8192, on Claude too |
-| `LLM_TIMEOUT_SECONDS` | `120` | Seconds to wait on a model, search or picture request before giving up on it |
+| `LLM_TIMEOUT_SECONDS` | `120` | Seconds to wait on a model, search or picture request before giving up on it. A Claude reply that arrives whole rather than streamed is given longer, by its output budget, up to 10 minutes |
 | `LLM_HISTORY_TOKEN_BUDGET` | `32000` | How much prompt (history included) each turn may send |
 | **Claude** (optional) | | |
 | `ANTHROPIC_API_KEY` | empty | Your Claude API key. Needed only when a chain entry or `CHIME_CHECK_MODEL` is written `anthropic:<model id>`; without it such a setting stops startup |
 | `LLM_CLAUDE_EFFORT` | `medium` | Effort for Claude entries, `low` to `max`, unless a chat set its own with `/effort`. `LLM_REASONING_EFFORT` keeps governing OpenRouter |
+| `LLM_THINK_HARD_EFFORT` | empty | `high` or `xhigh`: the effort Claude uses for one reply when a message starts or ends with "think hard". Empty turns it off |
 | `LLM_CLAUDE_MAX_TOKENS` | empty | Output budget per reply on Claude, 600 to 16,384. When Claude leads, a reply that spends it all thinking is tried once more with double. Empty uses `LLM_MAX_TOKENS` |
 | `LLM_CLAUDE_CACHE_TTL` | `1h` | How long Claude keeps the conversation cached between replies: `1h` or `5m` |
 | `LLM_CLAUDE_CACHE_WARM_PINGS` | `0` | How many times to renew that cache after a chat goes quiet, 50 minutes apart, by reading it. `0` is off; `2` saved most in a replay of one group's replies. Only with the `1h` cache |
@@ -965,6 +966,16 @@ searches or reads a page says so ("Running code (step 2)...") after about six
 seconds, in a message the answer then replaces. The trade-off is the
 notification: it comes with that line, and the finished answer arrives without
 one. Off by default, when a slow reply shows "typing" alone.
+
+### Asking for more thought
+
+With `LLM_THINK_HARD_EFFORT` set, a message that starts or ends with "think
+hard" ("think hard: which flight?", "which flight? think hard") raises Claude's
+effort for that one reply and gives it the largest output budget (16,384
+tokens). Anyone allowed to use the bot can ask. `/retry think hard` asks the
+same Claude model to try the last question again. The words do nothing when
+another model leads the reply, or in `/compare`. `xhigh` is the setting that
+made a real difference in testing; `high` was close to `medium`.
 
 ### Buttons, times, previews and files
 

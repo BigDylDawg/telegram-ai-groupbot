@@ -48,6 +48,7 @@ from gptbot.llm.changelog import (
     unread_block,
 )
 from gptbot.llm.claude import ClaudeClient, withdraws_tools
+from gptbot.llm.claude_models import EFFORT_LEVELS
 from gptbot.llm.client import (
     Completion,
     Message,
@@ -677,12 +678,27 @@ class ModelChain:
         """
         return self._derive(self._chain, claude_effort=effort)
 
+    def thinking_hard(self, effort: str) -> ModelChain:
+        """A view for one turn somebody asked to have thought through (chat/depth.py).
+
+        Claude entries get `effort` and all the room there is, since the
+        thinking is spent from it: a scheduling puzzle took 8,000 to 10,600
+        tokens of it at every level (2026-12-17), past an ordinary reply's
+        whole budget. Unchanged when they already have that effort or more.
+        """
+        if EFFORT_LEVELS.index(effort) <= EFFORT_LEVELS.index(self._claude_effort):
+            return self
+        return self._derive(
+            self._chain, claude_effort=effort, claude_max_tokens=CLAUDE_MAX_TOKENS_CEILING
+        )
+
     def _derive(
         self,
         chain: list[str],
         *,
         max_tokens: int | None = None,
         claude_effort: str | None = None,
+        claude_max_tokens: int | None = None,
         search: WebSearch | None = None,
         tool_capable: frozenset[str] | None = None,
         images: ImageGeneration | None = None,
@@ -719,7 +735,8 @@ class ModelChain:
             claude=self._claude,
             claude_effort=claude_effort if claude_effort is not None else self._claude_effort,
             # A view given a size of its own keeps it on Claude too.
-            claude_max_tokens=self._claude_max_tokens if max_tokens is None else None,
+            claude_max_tokens=claude_max_tokens
+            or (self._claude_max_tokens if max_tokens is None else None),
             credit=self._credit,
             funds=self._funds,
             chat_id=chat_id if chat_id is not None else self._chat_id,

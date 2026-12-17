@@ -10,6 +10,11 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.5
+
+- Start or end a message with "think hard" and Claude puts more thought into that one reply. It takes longer. /retry think hard does the same for the last answer.
+- A long answer in /compare, or when I join in on my own, no longer gets lost for taking over two minutes.
+
 ## 2026.12.17.4
 
 - I say what I am doing sooner on a long job, and a sentence no longer sits half written while I work.

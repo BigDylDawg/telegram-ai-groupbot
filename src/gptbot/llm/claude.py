@@ -124,6 +124,13 @@ WITHDRAWING_MODELS = frozenset(
         "claude-haiku-5-5",
     }
 )
+# How long a reply that arrives whole is waited for (_patience). Opus wrote 70
+# to 110 tokens a second in the replies timed on 2026-12-17, so the pace leaves a
+# slow hour room. The most is what the SDK waits by default.
+WHOLE_REPLY_START_SECONDS = 60.0
+SLOWEST_TOKENS_PER_SECOND = 30
+WHOLE_REPLY_MAX_SECONDS = 600.0
+CONNECT_SECONDS = 10.0
 SEARCH_TOOL_TYPE = "web_search_20260318"
 # Room for a second try after a search that fails and for a follow-up query.
 # A failed search is an error block the model reads, not an exception, and at
@@ -953,16 +960,17 @@ class ClaudeClient:
         )
         named = params.get("container")
         sent = params
+        patience = self._patience(max_tokens)
         asked_at = dt.datetime.now(tz=dt.UTC)
         parts: list[BetaMessage] = []
         for _ in range(MAX_CONTINUATIONS + 1):
             try:
-                response = await self._client.beta.messages.create(**params)
+                response = await self._client.beta.messages.create(**params, timeout=patience)
             except anthropic.APIError as exc:
                 if not parts and _names_container(exc, params):
                     params = sent = _without_container(params)
                     continue
-                raise self._error(exc) from exc
+                raise self._error(exc, waited=patience.read) from exc
             _note_written(written, file_ids([response]))
             self._diagnosed(model, chat_id, response, continuation=len(parts))
             if not parts:
@@ -1256,10 +1264,23 @@ class ClaudeClient:
             return LLMError(f"files request refused: {exc.message} (code {exc.status_code})")
         return LLMError(f"files request failed: {exc}")
 
-    def _error(self, exc: anthropic.APIError) -> LLMError:
+    def _patience(self, max_tokens: int) -> anthropic.Timeout:
+        """How long to wait for a reply that arrives whole, by the room it was given.
+
+        Nothing comes back until the last word is written, so the usual wait,
+        which a stream spends on each silence, cut off a long answer: billed,
+        never shown, and in no total. Streaming it instead would bring back
+        what a declined model wrote before another took over, which a whole
+        reply leaves out.
+        """
+        writing = WHOLE_REPLY_START_SECONDS + max_tokens / SLOWEST_TOKENS_PER_SECOND
+        wait = max(self._timeout, min(writing, WHOLE_REPLY_MAX_SECONDS))
+        return anthropic.Timeout(wait, connect=min(self._timeout, CONNECT_SECONDS))
+
+    def _error(self, exc: anthropic.APIError, *, waited: float | None = None) -> LLMError:
         """The SDK's exception as the chain's vocabulary. See the failure table in 5.8."""
         if isinstance(exc, anthropic.APITimeoutError):
-            return LLMError(f"request timed out after {self._timeout}s")
+            return LLMError(f"request timed out after {waited or self._timeout:.0f}s")
         if isinstance(exc, anthropic.APIConnectionError):
             return LLMError(f"transport failure: {exc}")
         if not isinstance(exc, anthropic.APIStatusError):

@@ -895,6 +895,29 @@ class TestFailures:
         with pytest.raises(LLMError, match="timed out"):
             await client_for(slow).complete(HEAD, MESSAGES, max_tokens=2000, effort="low")
 
+    @pytest.mark.parametrize(("room", "wait"), [(1000, 120), (6000, 260), (64000, 600)])
+    async def test_a_whole_reply_is_waited_for_by_the_room_it_has(
+        self, room: int, wait: int
+    ) -> None:
+        """At a flat two minutes a long answer was billed, never shown and never counted."""
+        asked: list[dict[str, float]] = []
+
+        def serve(request: httpx2.Request) -> httpx2.Response:
+            asked.append(request.extensions["timeout"])
+            return httpx2.Response(200, json=message([text("hello")]))
+
+        await client_for(serve).complete(HEAD, MESSAGES, max_tokens=room, effort="low")
+
+        assert asked[0]["read"] == pytest.approx(wait)
+        assert asked[0]["connect"] == 10
+
+    async def test_the_time_waited_is_the_time_reported(self) -> None:
+        def slow(request: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ReadTimeout("slow", request=request)
+
+        with pytest.raises(LLMError, match="timed out after 260s"):
+            await client_for(slow).complete(HEAD, MESSAGES, max_tokens=6000, effort="low")
+
     async def test_the_sdk_never_retries_on_its_own(self) -> None:
         """The chain owns retrying; the SDK's default of two would stack on it."""
         server = Server(error(429, "rate_limit_error", "slow down"))

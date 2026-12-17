@@ -41,8 +41,8 @@ class ContentDelta:
 
 
 # What a reply is doing while it writes nothing: running code in Claude's
-# sandbox, searching the web, or reading a page.
-Work = Literal["code", "search", "read"]
+# sandbox, searching the web, reading a page, or thinking because it was asked to.
+Work = Literal["code", "search", "read", "think"]
 
 
 @dataclass(frozen=True)
