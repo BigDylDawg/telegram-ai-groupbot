@@ -112,6 +112,9 @@ def searcher(
     async def search(request: HistoryRequest) -> str | None:
         words = recollection.terms(request.query) if request.query else []
         async with database.session() as db:
+            first = await archive.first_kept(db, chat_id)
+            if first is None:
+                return None
             # Both, since an export names people without their handles.
             labels = [*await archive.people(db, chat_id), *await recall.speakers(db, chat_id)]
             meant = (
@@ -170,6 +173,12 @@ def searcher(
             passages=len(marks),
             said=bool(said),
         )
-        return "\n".join(part for part in (said, passages) if part) or None
+        parts = [part for part in (said, passages) if part]
+        reach = shown.covered(
+            first,
+            limited=request.since is not None or request.until is not None,
+            matched=bool(parts),
+        )
+        return "\n".join([reach, *parts])
 
     return search

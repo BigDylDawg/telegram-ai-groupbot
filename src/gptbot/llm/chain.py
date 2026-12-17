@@ -2199,6 +2199,7 @@ class ModelChain:
             except Exception:
                 log.exception("history_search_failed")
         older: str | None = None
+        # What it found, or how far back it looked when it found nothing.
         # Only a Claude entry's call: no other API is sent what the chat keeps
         # for good (Phase 51, the owner's choice).
         if request is not None and self._archive is not None and model and is_claude(model):

@@ -138,6 +138,14 @@ async def unwanted(session: AsyncSession, chat_id: int) -> dict[int, dt.datetime
     return found | dict.fromkeys(await _opted_out(session, chat_id))
 
 
+async def first_kept(session: AsyncSession, chat_id: int) -> dt.datetime | None:
+    """When the oldest message kept here was sent: how far back a search looks."""
+    first = await session.scalar(
+        select(func.min(ArchivedMessage.sent_at)).where(ArchivedMessage.chat_id == chat_id)
+    )
+    return utc(first) if first is not None else None
+
+
 async def people(session: AsyncSession, chat_id: int) -> list[str]:
     """Each person's latest attribution here, but for anyone opted out.
 

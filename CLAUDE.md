@@ -1317,6 +1317,10 @@ If a change makes one of these tests fail, the change is wrong.
   and the 90 days leave it alone; `/forgetme` and `/optout` delete that person's
   and write `archive_forgotten`, in every chat whether or not it keeps anything,
   so an export loaded later does not bring them back. Both scrub `archive_fts`.
+  Every find opens with how far back the search looked, and a miss is that alone
+  (`chat/archive.COVERED`): told nothing, the model took one match for a search
+  that had not reached back, and asked for the export to be posted again. It
+  finds passages and counts nothing.
   Dropped before storing: bots, inline bots' words, anything key-shaped
   (`chat/archive.kept_text`). An export is read by `date_unixtime`, never `date`,
   which is the exporter's local time. **Join it to its index with CROSS JOIN,

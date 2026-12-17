@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.11
+
+- When I look through a group's whole history, I know how far back I searched, so "it only came up once" means once ever.
+
 ## 2026.12.17.10
 
 - In a group that has its whole history turned on, ask me about anything from years ago and I can look it up. There, every message is kept for good, and /help says so.

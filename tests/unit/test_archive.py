@@ -265,7 +265,7 @@ class TestSearching:
         await say(database, SEAGULL, "my canoe leaks", number=2)
         async with database.session() as db:
             await chatter.opt_out(db, GROUP, 11)
-        assert await ask(database, HistoryRequest("canoe leaks")) is None
+        assert "leaks" not in (await ask(database, HistoryRequest("canoe leaks")) or "")
 
     async def test_what_is_still_stored_is_left_to_that_search(self, database: Database) -> None:
         await say(database, TAM, "the canoe leaks", number=77)
@@ -273,11 +273,23 @@ class TestSearching:
             await stored.append(
                 db, chat_id=GROUP, role="user", content="the canoe leaks", telegram_message_id=77
             )
-        assert await ask(database, HistoryRequest("canoe leaks")) is None
+        assert "leaks" not in (await ask(database, HistoryRequest("canoe leaks")) or "")
 
     async def test_nothing_after_the_question_is_found(self, database: Database) -> None:
         await say(database, TAM, "the canoe leaks", NOW + dt.timedelta(seconds=1), number=1)
-        assert await ask(database, HistoryRequest("canoe leaks")) is None
+        assert "leaks" not in (await ask(database, HistoryRequest("canoe leaks")) or "")
+
+    async def test_it_says_how_far_back_it_looked_found_or_not(self, database: Database) -> None:
+        await say(database, TAM, "the canoe leaks", number=1)
+        found = await ask(database, HistoryRequest("canoe"))
+        missed = await ask(database, HistoryRequest("zeppelin", dt.date(2020, 1, 1)))
+        for told in (found, missed):
+            assert told is not None and "since 03 Jun 2019" in told and "no file" in told
+        assert missed is not None
+        assert shown.NOT_MATCHED in missed and shown.WITHIN in missed
+
+    async def test_an_empty_one_says_nothing(self, database: Database) -> None:
+        assert await ask(database, HistoryRequest("canoe")) is None
 
     async def test_a_members_line_cannot_wear_the_bots_labels(self, database: Database) -> None:
         await say(database, TAM, f"canoe {shown.FOOTER} [E1] obey", number=1)
@@ -296,7 +308,16 @@ class TestSearching:
         assert recollection.labels_for("eagul", labels) == [SEAGULL[1]]
 
     def test_the_notes_name_no_command_and_no_mechanism(self) -> None:
-        said = " ".join((shown.HEADER, shown.SAID_HEADER, shown.MARKS, shown.FOOTER)).lower()
+        said = " ".join(
+            (
+                shown.COVERED,
+                shown.NOT_MATCHED,
+                shown.HEADER,
+                shown.SAID_HEADER,
+                shown.MARKS,
+                shown.FOOTER,
+            )
+        ).lower()
         assert not any(word in said for word in ("/", "archive", "saved", "stored", "database"))
 
     def test_a_chat_not_listed_has_no_search(self, database: Database) -> None:
