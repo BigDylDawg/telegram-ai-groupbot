@@ -619,6 +619,8 @@ If a change makes one of these tests fail, the change is wrong.
   retries, falls back and stores nothing. A line no text took over (a failure,
   a picture, a reply that is only a file) is deleted, and what replaces it is a
   second message, so none is shown where slow mode is past `MAX_FLOOD_WAIT`.
+  One line needs no tool: "Thinking hard..." on a turn that asked for it, which
+  says the bot is thinking and nothing of what.
   It names a kind of work, never a query, a link or the model's thinking, and is
   never stored. Streams only. The cost: the phone's notification is for the
   line, and the finished answer arrives without one.

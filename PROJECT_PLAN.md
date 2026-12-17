@@ -3858,13 +3858,14 @@ under the text, and nothing left of either.
 - That turn's Claude entries get the effort, over `/effort`, and
   `CLAUDE_MAX_TOKENS_CEILING` of room. Never lower than the chat already has.
   With no room left to double, a starved reply is handed on after one try.
-- Open to anyone allowlisted. Never a chime or `/compare`. A `/retry` of such a
-  question keeps it, and `/retry think hard` may be answered by the same model.
+- Open to anyone allowlisted. Never a chime or `/compare`. `/retry think hard`
+  may be answered by the same model. A plain `/retry` of such a question still
+  goes to another one, as any does, where the words count only if it is Claude.
 - Progress lines, where on, say "Thinking hard..." after the usual 6 seconds.
 
 Measured on Opus 5.5, 2026-12-17, thinking tokens at medium, high and xhigh:
-805, 1,204, 3,330 and 672, 749, 2,197 on open questions (cost about doubled at
-xhigh); 8,206, 9,586, 10,575 on a scheduling puzzle ($0.18, $0.21, $0.23); 347,
+805, 1,204, 3,330 and 672, 749, 2,197 on open questions (xhigh cost 2.7 and 1.8
+times medium); 8,206, 9,586, 10,575 on a scheduling puzzle ($0.18, $0.21, $0.23); 347,
 327, 385 on an easy one. The second bill split and the schedules checked out at
 every level, so what more thinking buys in quality is not shown.
 

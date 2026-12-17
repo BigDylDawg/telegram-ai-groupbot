@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.6
+
+- "think hard" also works when you mention me after it.
+
 ## 2026.12.17.5
 
 - Start or end a message with "think hard" and Claude puts more thought into that one reply. It takes longer. /retry think hard does the same for the last answer.

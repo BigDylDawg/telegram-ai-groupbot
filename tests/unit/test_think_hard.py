@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
+import respx
 from telegram import Message
 
 from gptbot.chat.depth import asks_to_think_hard
@@ -18,10 +21,23 @@ from gptbot.handlers import chat as chat_handler
 from gptbot.handlers import commands
 from gptbot.llm.budget import CLAUDE_MAX_TOKENS_CEILING
 from gptbot.llm.errors import EmptyCompletion, LLMError
+from gptbot.llm.stream import ContentDelta, Working
 from tests.unit.claude_listing import knowing_client
-from tests.unit.test_claude_chain import MESSAGES, FakeClaude, answer, make_chain
+from tests.unit.test_claude_chain import (
+    ENDPOINT,
+    MESSAGES,
+    FakeClaude,
+    answer,
+    finished,
+    make_chain,
+    ok_stream,
+)
 from tests.unit.test_claude_client import message, text
 from tests.unit.test_claude_pins import OPUS, command, context_for, pin
+from tests.unit.test_progress import SLOW, slow_context
+from tests.unit.test_stream_handler import make_update, sent
+
+__all__ = ["sent"]  # A fixture, imported for its name.
 
 HARD = {
     chat_handler.THINK_HARD_KEY: "xhigh",
@@ -43,6 +59,8 @@ class TestAsking:
             "compare these and think harder!",
             "settle this (think hard)",
             "which one, think hard about it please",
+            "which one? think hard @gptbot",
+            "remind me to pick one, think hard\n\n[The reminder this asked for was not set]",
         ],
     )
     def test_at_either_end_it_is_a_request(self, said: str) -> None:
@@ -60,6 +78,7 @@ class TestAsking:
             "think hard hats look good",
             "think hardly any of them came",
             "rethink hard",
+            "that one made me think hard @gptbot",
             "they said think hard and then left the room",
         ],
     )
@@ -111,13 +130,14 @@ async def asked(database: Database, words: str, **extra: Any) -> tuple[dict[str,
     return bodies[-1], said
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def reply(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     mock = AsyncMock(return_value=MagicMock(spec=Message, message_id=2))
     monkeypatch.setattr(Message, "reply_text", mock)
     return mock
 
 
+@pytest.mark.usefixtures("reply")
 class TestTheTurn:
     async def test_the_words_raise_that_reply_and_are_stored_as_written(
         self, database: Database
@@ -159,6 +179,65 @@ class TestTheTurn:
         assert body["model"] == "claude-opus-5-5"
         assert body["output_config"] == {"effort": "xhigh"}
         assert [entry["applied"] for entry in logs] == [True]
+
+
+class SlowClaude(FakeClaude):
+    """Thinks for a while, runs code, then answers."""
+
+    def stream(self, *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
+        events = super().stream(*args, **kwargs)
+
+        async def slowly() -> AsyncIterator[Any]:
+            async for event in events:
+                await asyncio.sleep(SLOW * 4)
+                yield event
+
+        return slowly()
+
+
+class TestAStreamedReply:
+    @pytest.fixture(autouse=True)
+    def impatient(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(chat_handler, "QUIET_SECONDS", SLOW)
+        monkeypatch.setattr("gptbot.core.progress.MIN_LINE_INTERVAL", 0)
+
+    def context(self, chain: Any, database: Database) -> MagicMock:
+        context = slow_context(chain, database)
+        context.application.bot_data[chat_handler.THINK_HARD_KEY] = "xhigh"
+        return context
+
+    async def test_it_says_so_and_the_answer_takes_over(
+        self, database: Database, sent: list[str]
+    ) -> None:
+        claude = SlowClaude([Working("code"), ContentDelta("That one."), finished()])
+        chain = make_chain(claude, chain=[OPUS], claude_max_tokens=6000)
+        context = self.context(chain, database)
+
+        await chat_handler.respond(make_update(context.bot, "which one? think hard"), context)
+
+        assert claude.calls[0]["effort"] == "xhigh"
+        assert claude.calls[0]["max_tokens"] == CLAUDE_MAX_TOKENS_CEILING
+        assert sent == ["<i>Thinking hard...</i>"]
+        shown = [call.args[0] for call in context.bot.edit_message_text.await_args_list]
+        assert shown[0] == "<i>Running code...</i>"
+        assert shown[-1].startswith("That one.")
+
+    @respx.mock
+    async def test_another_model_leading_claims_nothing(
+        self, database: Database, sent: list[str]
+    ) -> None:
+        respx.post(ENDPOINT).mock(return_value=ok_stream("p/primary"))
+        chain = make_chain(FakeClaude(), chain=["p/primary", OPUS])
+        context = self.context(chain, database)
+
+        with patch.object(chat_handler, "log", MagicMock()) as log:
+            await chat_handler.respond(make_update(context.bot, "which one? think hard"), context)
+
+        said = [call.kwargs for call in log.info.call_args_list if call.args == ("think_hard",)]
+        assert [(entry["applied"], entry["reason"]) for entry in said] == [
+            (False, "another model leads")
+        ]
+        assert not any("Thinking" in text for text in sent)
 
 
 class TestTheSwitch:

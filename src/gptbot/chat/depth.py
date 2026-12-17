@@ -22,9 +22,12 @@ _OPENING = re.compile(
 _CLOSING = re.compile(
     rf"(?P<before>[\w\'\u2019]+\s+)?\b{_ASK}"
     r"(?:\s+(?:about|on)\s+(?:it|this|that|these|those))?"
-    r"(?:\s+(?:please|pls))?\W*$",
+    # The bot's own mention may come last, which is how some groups address it.
+    r"(?:\s+(?:please|pls))?(?:[^\w@]|@\w*)*$",
     re.IGNORECASE,
 )
+# What the bot adds under a question it stores: a reminder set, a picture drawn.
+_NOTES = re.compile(r"(?:\n\n\[[^\n]*\])+\s*$")
 # Right before a closing "think hard", these tell of thinking, or ask for less.
 _TOLD = re.compile(
     r"i|you|we|they|he|she|it|who|people|everyone|to|me|us|him|them|must|should|could|would|"
@@ -33,6 +36,7 @@ _TOLD = re.compile(
 
 
 def asks_to_think_hard(text: str) -> bool:
+    text = _NOTES.sub("", text)
     if _OPENING.match(text):
         return True
     closing = _CLOSING.search(text)

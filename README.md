@@ -974,8 +974,9 @@ hard" ("think hard: which flight?", "which flight? think hard") raises Claude's
 effort for that one reply and gives it the largest output budget (16,384
 tokens). Anyone allowed to use the bot can ask. `/retry think hard` asks the
 same Claude model to try the last question again. The words do nothing when
-another model leads the reply, or in `/compare`. `xhigh` is the setting that
-made a real difference in testing; `high` was close to `medium`.
+another model leads the reply, or in `/compare`. In testing `high` thought barely
+more than `medium`, and `xhigh` up to four times as much, for up to nearly three
+times the cost. Whether the answers are better was not measured.
 
 ### Buttons, times, previews and files
 
