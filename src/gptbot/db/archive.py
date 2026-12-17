@@ -1,0 +1,384 @@
+"""A group's messages kept for good, and searching them (Phase 51, PROJECT_PLAN.md 5.39).
+
+Apart from `messages`, which is what was said to the bot and is deleted after
+HISTORY_KEEP_DAYS, and from `chatter`, which is the last day. Filled from a
+Telegram export (gptbot/archive_load.py) and as people write, in a chat on
+ARCHIVE_CHAT_IDS alone. What a find looks like on a turn is chat/archive.py.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, cast
+
+from sqlalchemy import CursorResult, Table, and_, func, or_, select, text
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import update as sql_update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from gptbot.db.models import ArchivedMessage, ArchiveForgotten, ChatOptOut, StoredMessage
+from gptbot.db.recall import match_expression
+from gptbot.db.reminders import utc
+
+# Created by migration 0035; here for Database.create_all, and checked equal by
+# test_migrate.py.
+SCHEMA: tuple[str, ...] = (
+    "CREATE VIRTUAL TABLE archive_fts USING fts5("
+    "body, content='', contentless_delete=1, "
+    "tokenize='porter unicode61 remove_diacritics 2')",
+    "INSERT INTO archive_fts(archive_fts, rank) VALUES ('secure-delete', 1)",
+    "CREATE TRIGGER archive_fts_insert AFTER INSERT ON archive BEGIN "
+    "INSERT INTO archive_fts(rowid, body) VALUES (new.id, new.text); END",
+    "CREATE TRIGGER archive_fts_delete AFTER DELETE ON archive BEGIN "
+    "DELETE FROM archive_fts WHERE rowid = old.id; END",
+    "CREATE TRIGGER archive_fts_update AFTER UPDATE OF text ON archive BEGIN "
+    "DELETE FROM archive_fts WHERE rowid = old.id; "
+    "INSERT INTO archive_fts(rowid, body) VALUES (new.id, new.text); END",
+)
+
+# Matches ranked before any are chosen, and how many get their surroundings read.
+CANDIDATES = 40
+PASSAGES = 14
+
+# What is read around a match. Chat messages are short, so a
+# match alone rarely says anything.
+BEFORE, AFTER = 3, 5
+AROUND = dt.timedelta(minutes=15)
+
+# A message shorter than this says nothing about a person or a period.
+TELLING_CHARS = 25
+
+
+@dataclass(frozen=True)
+class Passage:
+    """A match with the messages around it, oldest first."""
+
+    rows: tuple[ArchivedMessage, ...]
+    # The row that matched: what a receipt links to.
+    match: ArchivedMessage
+
+
+@dataclass(frozen=True)
+class Matches:
+    """What a search found: passages best first, and how much matched in all."""
+
+    passages: tuple[Passage, ...] = ()
+    count: int = 0
+    first: dt.datetime | None = None
+    last: dt.datetime | None = None
+
+
+def _count(result: object) -> int:
+    return cast(CursorResult[Any], result).rowcount or 0
+
+
+async def add(session: AsyncSession, rows: Iterable[dict[str, Any]]) -> int:
+    """Keep messages, leaving out any already kept. Returns how many were new."""
+    values = list(rows)
+    if not values:
+        return 0
+    # The table, not the mapped class: the ORM's bulk insert reports no count.
+    table = cast(Table, ArchivedMessage.__table__)
+    done = await session.execute(insert(table).on_conflict_do_nothing(), values)
+    return _count(done)
+
+
+async def edit(session: AsyncSession, chat_id: int, telegram_message_id: int, words: str) -> int:
+    """Carry an edit into the kept copy. Only a message still kept can match."""
+    return _count(
+        await session.execute(
+            sql_update(ArchivedMessage)
+            .where(
+                ArchivedMessage.chat_id == chat_id,
+                ArchivedMessage.telegram_message_id == telegram_message_id,
+            )
+            .values(text=words)
+        )
+    )
+
+
+async def forget_person(
+    session: AsyncSession, chat_id: int, user_id: int, *, now: dt.datetime
+) -> int:
+    """Delete everything kept from this person here, and stop an export restoring it."""
+    removed = _count(
+        await session.execute(
+            sql_delete(ArchivedMessage).where(
+                ArchivedMessage.chat_id == chat_id, ArchivedMessage.user_id == user_id
+            )
+        )
+    )
+    await session.execute(
+        insert(ArchiveForgotten)
+        .values(chat_id=chat_id, user_id=user_id, forgotten_at=now)
+        .on_conflict_do_update(index_elements=["chat_id", "user_id"], set_={"forgotten_at": now})
+    )
+    if removed:
+        await scrub(session)
+    return removed
+
+
+async def scrub(session: AsyncSession) -> None:
+    """Rewrite the index without what was deleted from it; see recall.scrub."""
+    await session.flush()
+    await session.execute(text("INSERT INTO archive_fts(archive_fts) VALUES ('optimize')"))
+
+
+async def unwanted(session: AsyncSession, chat_id: int) -> dict[int, dt.datetime | None]:
+    """Whose messages an export may not bring back: up to when, or None for all of them."""
+    forgotten = await session.execute(
+        select(ArchiveForgotten.user_id, ArchiveForgotten.forgotten_at).where(
+            ArchiveForgotten.chat_id == chat_id
+        )
+    )
+    found: dict[int, dt.datetime | None] = {user: utc(at) for user, at in forgotten.all()}
+    return found | dict.fromkeys(await _opted_out(session, chat_id))
+
+
+async def people(session: AsyncSession, chat_id: int) -> list[str]:
+    """Each person's latest attribution here, but for anyone opted out.
+
+    The latest alone: reading every one a person has had means reading every
+    message, half a second over years of them.
+    """
+    out = await _opted_out(session, chat_id)
+    latest = (
+        select(ArchivedMessage.user_id, func.max(ArchivedMessage.sent_at).label("at"))
+        .where(ArchivedMessage.chat_id == chat_id)
+        .group_by(ArchivedMessage.user_id)
+        .subquery()
+    )
+    found = await session.execute(
+        select(ArchivedMessage.user_id, func.max(ArchivedMessage.speaker))
+        .join(
+            latest,
+            and_(
+                ArchivedMessage.user_id == latest.c.user_id,
+                ArchivedMessage.sent_at == latest.c.at,
+            ),
+        )
+        .where(ArchivedMessage.chat_id == chat_id)
+        .group_by(ArchivedMessage.user_id)
+    )
+    return [speaker for user, speaker in found.all() if user not in out]
+
+
+async def _opted_out(session: AsyncSession, chat_id: int) -> set[int]:
+    rows = await session.execute(select(ChatOptOut.user_id).where(ChatOptOut.chat_id == chat_id))
+    return set(rows.scalars())
+
+
+def _midnight(day: dt.date) -> dt.datetime:
+    return dt.datetime.combine(day, dt.time(), tzinfo=dt.UTC)
+
+
+def _stored(moment: dt.datetime) -> str:
+    """A UTC time as SQLite holds it, so a comparison in plain SQL is like for like."""
+    return f"{utc(moment):%Y-%m-%d %H:%M:%S.%f}"
+
+
+def _bounds(
+    chat_id: int,
+    users: Sequence[int],
+    since: dt.date | None,
+    until: dt.date | None,
+    before: dt.datetime,
+) -> tuple[str, dict[str, Any]]:
+    """The WHERE every search shares, over `archive AS a`, and its values."""
+    last = _midnight(until + dt.timedelta(days=1)) if until is not None else before
+    where = "a.chat_id = :chat_id AND a.sent_at < :before"
+    values: dict[str, Any] = {"chat_id": chat_id, "before": _stored(min(last, utc(before)))}
+    if since is not None:
+        where += " AND a.sent_at >= :since"
+        values["since"] = _stored(_midnight(since))
+    if users:
+        names = {f"user{index}": user for index, user in enumerate(users)}
+        where += f" AND a.user_id IN ({', '.join(f':{name}' for name in names)})"
+        values |= names
+    return where, values
+
+
+async def search(
+    session: AsyncSession,
+    chat_id: int,
+    words: Sequence[str],
+    *,
+    before: dt.datetime,
+    users: Sequence[int] = (),
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+) -> Matches:
+    """Messages matching two of `words`, or any one when no message has two, best first.
+
+    The earliest and the latest match lead the rest: "when did we first" is
+    asked as often as "what did we say about", and neither is a good match for
+    its words. With no words, a spread over the period instead, so "what went
+    on in March 2021" is more than its last hour. What is still in `messages`
+    is left to the search of those.
+    """
+    where, values = _bounds(chat_id, users, since, until, before)
+    if not words:
+        if since is None and until is None and not users:
+            return Matches()
+        return await _spread(session, chat_id, where, values)
+    # CROSS JOIN is SQLite's way to fix the order: the index first. Left to
+    # choose, it walked the whole chat and asked the index about each message,
+    # 46 seconds over a few hundred thousand against a few hundredths of one.
+    source = "archive_fts CROSS JOIN archive AS a ON a.id = archive_fts.rowid"
+    for expression in (match_expression(words), " OR ".join(f'"{word}"' for word in words)):
+        asked = values | {"expression": expression}
+        matching = f"archive_fts MATCH :expression AND {where}"
+        figures = "count(*), min(a.sent_at), max(a.sent_at)"
+        counting = f"SELECT {figures} FROM {source} WHERE {matching}"  # noqa: S608
+        count, first, last = (await session.execute(text(counting), asked)).one()
+        if count:
+            break
+    else:
+        return Matches()
+    ranked = [
+        int(row)
+        for query in (
+            f"SELECT a.id FROM {source} WHERE {matching} ORDER BY a.sent_at LIMIT 1",  # noqa: S608
+            f"SELECT a.id FROM {source} WHERE {matching} ORDER BY a.sent_at DESC LIMIT 1",  # noqa: S608
+            f"SELECT a.id FROM {source} WHERE {matching} "  # noqa: S608
+            f"ORDER BY bm25(archive_fts) LIMIT {CANDIDATES}",
+        )
+        for row in (await session.execute(text(query), asked)).scalars()
+    ]
+    return Matches(
+        passages=await _passages(session, chat_id, list(dict.fromkeys(ranked)), before),
+        count=int(count),
+        first=dt.datetime.fromisoformat(first).replace(tzinfo=dt.UTC),
+        last=dt.datetime.fromisoformat(last).replace(tzinfo=dt.UTC),
+    )
+
+
+async def _spread(
+    session: AsyncSession, chat_id: int, where: str, values: dict[str, Any]
+) -> Matches:
+    """Passages evenly over everything `where` allows."""
+    telling = f"{where} AND length(a.text) >= {TELLING_CHARS}"
+    rows = (
+        await session.execute(
+            text(f"SELECT a.id, a.sent_at FROM archive AS a WHERE {telling} ORDER BY a.sent_at"),  # noqa: S608
+            values,
+        )
+    ).all()
+    if not rows:
+        return Matches()
+    ids = evenly([int(row[0]) for row in rows], PASSAGES)
+    return Matches(
+        passages=await _passages(
+            session, chat_id, ids, dt.datetime.fromisoformat(values["before"])
+        ),
+        count=len(rows),
+        first=dt.datetime.fromisoformat(rows[0][1]).replace(tzinfo=dt.UTC),
+        last=dt.datetime.fromisoformat(rows[-1][1]).replace(tzinfo=dt.UTC),
+    )
+
+
+def evenly[T](items: Sequence[T], count: int) -> list[T]:
+    """At most `count` of `items`, evenly over them all, the first and last included."""
+    if len(items) <= count:
+        return list(items)
+    step = (len(items) - 1) / max(count - 1, 1)
+    return [items[round(index * step)] for index in range(count)]
+
+
+async def said_by(
+    session: AsyncSession,
+    chat_id: int,
+    users: Sequence[int],
+    *,
+    before: dt.datetime,
+    since: dt.date | None = None,
+    until: dt.date | None = None,
+    limit: int,
+) -> tuple[list[ArchivedMessage], int]:
+    """What these people wrote, evenly over the whole time, and how much there is of it."""
+    where, values = _bounds(chat_id, users, since, until, before)
+    telling = f"{where} AND length(a.text) >= {TELLING_CHARS}"
+    ids = list(
+        (
+            await session.execute(
+                text(f"SELECT a.id FROM archive AS a WHERE {telling} ORDER BY a.sent_at"),  # noqa: S608
+                values,
+            )
+        ).scalars()
+    )
+    chosen = evenly(ids, limit)
+    rows = await session.execute(
+        select(ArchivedMessage)
+        .where(ArchivedMessage.id.in_(chosen))
+        .order_by(ArchivedMessage.sent_at, ArchivedMessage.id)
+    )
+    return list(rows.scalars()), len(ids)
+
+
+async def _passages(
+    session: AsyncSession, chat_id: int, ranked: Sequence[int], before: dt.datetime
+) -> tuple[Passage, ...]:
+    """Each match with what was said around it, best first, none shown twice."""
+    out = await _opted_out(session, chat_id)
+    hits = {
+        row.id: row
+        for row in (
+            await session.execute(select(ArchivedMessage).where(ArchivedMessage.id.in_(ranked)))
+        ).scalars()
+    }
+    also_stored = set(
+        (
+            await session.execute(
+                select(StoredMessage.telegram_message_id).where(
+                    StoredMessage.chat_id == chat_id,
+                    StoredMessage.telegram_message_id.in_(
+                        [row.telegram_message_id for row in hits.values()]
+                    ),
+                )
+            )
+        ).scalars()
+    )
+    found: list[Passage] = []
+    shown: set[int] = set()
+    for row_id in ranked:
+        hit = hits.get(row_id)
+        if hit is None or hit.id in shown or hit.user_id in out:
+            continue
+        if hit.telegram_message_id in also_stored:
+            continue
+        rows = [row for row in await _around(session, hit, before) if row.user_id not in out]
+        rows = [row for row in rows if row.id not in shown]
+        shown.update(row.id for row in rows)
+        found.append(Passage(rows=tuple(rows), match=hit))
+        if len(found) == PASSAGES:
+            break
+    return tuple(found)
+
+
+async def _around(
+    session: AsyncSession, hit: ArchivedMessage, before: dt.datetime
+) -> list[ArchivedMessage]:
+    at, row = ArchivedMessage.sent_at, ArchivedMessage.id
+    here = select(ArchivedMessage).where(ArchivedMessage.chat_id == hit.chat_id)
+    sent = utc(hit.sent_at)
+    # A second holds several messages, so the row ID settles their order.
+    # Each bound is given outside the OR as well, which the index cannot use.
+    earlier = await session.execute(
+        here.where(at >= sent - AROUND, at <= sent, or_(at < sent, and_(at == sent, row < hit.id)))
+        .order_by(at.desc(), row.desc())
+        .limit(BEFORE)
+    )
+    later = await session.execute(
+        here.where(
+            at >= sent,
+            at <= sent + AROUND,
+            at < utc(before),
+            or_(at > sent, and_(at == sent, row > hit.id)),
+        )
+        .order_by(at, row)
+        .limit(AFTER)
+    )
+    return [*reversed(earlier.scalars().all()), hit, *later.scalars()]

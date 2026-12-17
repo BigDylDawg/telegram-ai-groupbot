@@ -19,6 +19,8 @@ from gptbot.core.traffic import TrafficCounter
 from gptbot.db import chat_moves, recall
 from gptbot.db.models import (
     Announcement,
+    ArchivedMessage,
+    ArchiveForgotten,
     Birthday,
     ChatMigration,
     ChatOptOut,
@@ -102,6 +104,16 @@ async def seed(database: Database, chat_id: int) -> None:
                 asked,
                 Birthday(chat_id=chat_id, user_id=7, name="T", month=3, day=14),
                 Announcement(chat_id=chat_id, version="2026.11.30.3"),
+                # Its message ID belongs to the old chat too, so it is cleared.
+                ArchivedMessage(
+                    chat_id=chat_id,
+                    user_id=9,
+                    speaker="A (id 9)",
+                    text="the pineapple years",
+                    telegram_message_id=12,
+                    sent_at=NOW,
+                ),
+                ArchiveForgotten(chat_id=chat_id, user_id=11, forgotten_at=NOW),
                 WorkspaceFile(
                     chat_id=chat_id,
                     user_id=7,
@@ -138,6 +150,8 @@ PER_CHAT = (
     Birthday,
     Announcement,
     WorkspaceFile,
+    ArchivedMessage,
+    ArchiveForgotten,
 )
 
 

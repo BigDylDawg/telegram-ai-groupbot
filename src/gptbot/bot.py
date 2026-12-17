@@ -38,6 +38,7 @@ from gptbot.db.migrate import upgrade_to_head
 from gptbot.db.session import Database
 from gptbot.handlers import (
     announce,
+    archive,
     birthdays,
     cache_warm,
     catchup,
@@ -478,6 +479,7 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
     application.bot_data[chat.ROLES_KEY] = RoleCache()
     application.bot_data[chat.TRAFFIC_KEY] = TrafficCounter()
     application.bot_data[chat.ALLOWED_CHATS_KEY] = frozenset(settings.allowed_chat_ids)
+    application.bot_data[archive.ARCHIVE_CHATS_KEY] = frozenset(settings.archive_chat_ids)
     # The guard reads this object's allowlist, which a supergroup move widens.
     application.bot_data[supergroup.SETTINGS_KEY] = settings
     application.bot_data[chat.ADDRESSED_KEY] = {}

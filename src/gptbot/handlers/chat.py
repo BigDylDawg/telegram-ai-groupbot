@@ -74,6 +74,7 @@ from gptbot.db import chatter, history, memories, notes, preferences, recall, us
 from gptbot.db.models import CHIME, DRAWING, IMAGE, REPLY, Chatter, StoredMessage, UsageKind
 from gptbot.db.reminders import utc
 from gptbot.db.session import Database
+from gptbot.handlers import archive as archives
 from gptbot.llm import names
 from gptbot.llm.catalogue import Catalogue
 from gptbot.llm.chain import ModelChain, without_last_copies
@@ -947,6 +948,7 @@ async def _update_kept(message: Message, bot_data: dict[str, Any]) -> bool:
     database = bot_data.get(DB_KEY)
     if message.chat.type == ChatType.PRIVATE or not text or not isinstance(database, Database):
         return False
+    await archives.edited(message, bot_data, database, text)
     attachment = detect_attachment(message)
     try:
         async with database.session() as db:
@@ -1028,6 +1030,8 @@ async def respond(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         _count_traffic(message, bot_data, len(prompt))
         await _capture(message, bot_data, prompt, attachment)
+        if allowlisted_group(message, bot_data):
+            await archives.keep(message, bot_data, bot_data.get(DB_KEY), prompt)
         return
 
     log.info(
@@ -1037,6 +1041,8 @@ async def respond(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         chars=len(prompt),
         attachment=attachment.kind.value if attachment else None,
     )
+    if allowlisted_group(message, bot_data):
+        await archives.keep(message, bot_data, bot_data.get(DB_KEY), prompt)
     addressed = bot_data.get(ADDRESSED_KEY)
     if isinstance(addressed, dict):
         addressed[message.chat_id] = message.date
@@ -1323,7 +1329,15 @@ async def _answer(
         message.chat_id, bot_data, turn, turn.past, sent_content, chatter_text=chatter_note.text
     )
     receipts = _receipts_for(message, composed)
-    chain = _with_history(chain, bot_data, turn, message.chat_id, before=floor, receipts=receipts)
+    chain = _with_history(
+        chain,
+        bot_data,
+        turn,
+        message.chat_id,
+        before=floor,
+        receipts=receipts,
+        asked_at=message.date,
+    )
     chain = _with_changelog(chain, bot_data)
     asked: list[ReminderOutcome] = []
     chain = _with_reminders(chain, bot_data, message, typing, outcomes=asked)
@@ -1904,12 +1918,15 @@ def _with_history(
     *,
     before: int | None,
     receipts: Receipts | None = None,
+    asked_at: dt.datetime | None = None,
 ) -> ModelChain:
     """Let the model ask to search this chat's older messages (Phase 22), when recall is on.
 
     Not past the budget: a search is an extra completion. `before` is the
     first row this turn's window carries, so a find is only what the model
     cannot already see. Opted-out members are never found (db/recall.search).
+    A chat that keeps its messages for good (Phase 51) has those searched too,
+    up to `asked_at`, for a Claude entry alone.
     """
     listing = bot_data.get(CATALOGUE_KEY)
     if not recall_tokens(bot_data) or turn.wall.reached or not isinstance(listing, Catalogue):
@@ -2003,7 +2020,14 @@ def _with_history(
         )
         return "\n".join(part for part in (own, mentioned) if part) or None
 
-    return chain.with_history(search, listing.tool_models())
+    older = archives.searcher(
+        bot_data,
+        database,
+        chat_id,
+        before=asked_at or dt.datetime.now(tz=dt.UTC),
+        receipts=receipts,
+    )
+    return chain.with_history(search, listing.tool_models(), archive=older)
 
 
 def _with_changelog(chain: ModelChain, bot_data: dict[str, Any]) -> ModelChain:
@@ -3317,7 +3341,13 @@ async def _redo(
     bounds = [bound for bound in (floor, asked.id) if bound is not None]
     receipts = _receipts_for(message, composed)
     chain = _with_history(
-        chain, bot_data, turn, message.chat_id, before=min(bounds), receipts=receipts
+        chain,
+        bot_data,
+        turn,
+        message.chat_id,
+        before=min(bounds),
+        receipts=receipts,
+        asked_at=asked.created_at,
     )
     chain = _with_changelog(chain, bot_data)
     # Offered and inert: a redo never sets a second reminder (Phase 33).

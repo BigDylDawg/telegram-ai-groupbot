@@ -660,6 +660,13 @@ class TestOperationalWiring:
         assert isinstance(app.bot_data[chat_handler.TRAFFIC_KEY], TrafficCounter)
         assert app.bot_data[chat_handler.ALLOWED_CHATS_KEY] == frozenset({-100})
 
+    def test_the_groups_kept_for_good_reach_the_handlers(self) -> None:
+        from gptbot.handlers.archive import ARCHIVE_CHATS_KEY
+
+        assert bot.build(make_settings()).bot_data[ARCHIVE_CHATS_KEY] == frozenset()
+        app = bot.build(make_settings(archive_chat_ids={-100}))
+        assert app.bot_data[ARCHIVE_CHATS_KEY] == frozenset({-100})
+
     def test_chatter_is_purged_and_watching_knows_it(self) -> None:
         """Watching fails closed: the flag capture requires exists only with the job."""
         from gptbot.handlers import chat as chat_handler

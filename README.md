@@ -263,6 +263,7 @@ them removed the bot runs on a single free model and reads no images.
 | `OPENROUTER_API_KEY` | (required) | Your OpenRouter key |
 | `ALLOWED_USER_IDS` | empty | People who may use the bot anywhere |
 | `ALLOWED_CHAT_IDS` | empty | Groups whose every member may use the bot |
+| `ARCHIVE_CHAT_IDS` | empty | Groups whose every message is kept for good and can be searched by Claude; see below |
 | `OWNER_USER_ID` | empty | The operator, who may spend on paid models and switch group features. Unset means nobody holds it |
 | `OWNER_WEEKLY_SUMMARY` | `false` | Send the owner a usage summary of the last 7 days every Monday at 09:00 in `REMINDER_TIMEZONE`. Needs `OWNER_USER_ID` |
 | **Models** | | |
@@ -394,6 +395,8 @@ Everything is in a SQLite database inside the `gptbot-data` Docker volume.
 | Lines saved with `/quote`, with the speaker's name, @handle and Telegram ID and who saved them | Until deleted, longer than `HISTORY_KEEP_DAYS`; `/reset` leaves them | The Delete button under a posted quote (whoever saved it, whoever said it, the bot's owner or the group's creator), `/forgetme`, and `/optout` for that person |
 | Daily notes of what a chat discussed, when `HISTORY_DAILY_NOTES` is on (topics, no names) | `HISTORY_KEEP_DAYS` (90) | `/reset`, the hourly purge, and `/forgetme` or `/optout` for every day that person spoke |
 | Group messages kept by `/monitor` (text only, clipped to 600 characters) | 24 hours, at most 500 | `/monitor off`, `/optout`, `/forgetme` |
+| Every message of a group on `ARCHIVE_CHAT_IDS`, and the older history loaded for it: text only, clipped to 2,000 characters, with the sender's name, @handle and Telegram ID | Until deleted; `/reset` and `HISTORY_KEEP_DAYS` leave them | `/forgetme`, and `/optout` for that person. `/monitor off` stops new ones. Deleting a message in Telegram does not: bots are not told |
+| Who had those deleted, and when, so that loading an export again does not bring them back | Indefinitely | |
 | Reminders | Until sent or cancelled; a repeating one until cancelled | Cancel buttons |
 | `/rsvp` questions, and each answer with the person's first name and Telegram ID | `HISTORY_KEEP_DAYS` (90), or until a later deadline | The hourly purge; `/forgetme` and `/optout` take back that person's answers |
 | Birthdays from `/birthday` (day and month, first name, Telegram ID, the year last greeted) | Until deleted; `/reset` leaves them | `/birthday off`, `/forgetme`, and `/optout` for that person |
@@ -412,7 +415,8 @@ you allowlist, and especially the groups.
 
 Only messages addressed to the bot are stored as conversation. Ordinary group
 chatter is never recorded unless a group turns on `/monitor`, and even then it
-is kept apart and for a day at most. The other things kept from members are a
+is kept apart and for a day at most, except in a group whose operator put it
+on `ARCHIVE_CHAT_IDS`, where everything is kept. The other things kept from members are a
 line someone saves with `/quote` and a birthday set with `/birthday`, which stay
 until deleted, and answers to an `/rsvp`, kept as long as the conversation. Bots,
 forwards, anonymous posts and opted-out members cannot be quoted. Messages from people an owner opted out,
@@ -421,6 +425,7 @@ and from bot accounts, are never kept.
 Backups (`make backup`) hold the conversation too, and keep deleted data until
 they rotate out, up to 14 days later. They never contain `/monitor`'s kept
 group messages: that table is emptied before the snapshot leaves the container.
+They do contain what an `ARCHIVE_CHAT_IDS` group keeps for good.
 
 **Your prompts leave your machine.** Every message the bot answers is sent to
 OpenRouter and on to whichever model provider serves it, or, with Claude at the
@@ -860,6 +865,19 @@ On each turn the newest kept messages, up to about 800 tokens, ride along as
 context. An owner can exclude someone by replying to one of their messages with
 `/optout`. Telegram does not tell bots about deletions, so a deleted message
 stays until it ages out.
+
+**Keeping a group's whole history** is the operator's switch, not a command:
+put the group on `ARCHIVE_CHAT_IDS` with `/monitor` on. Every message is then
+kept for good, and a Claude model asked about the past can search all of it,
+with a few messages around each match. No other model is sent any of it. Tell
+the group first: `/help`, `/monitor` and the welcome to new members say so once
+it is on, but people should hear it before it starts. To load what was said
+before, export the chat from Telegram Desktop (JSON, no media) and run
+`make import-archive FILE=result.zip`, with `DRY=1` first to see the counts and
+any senders Telegram says nothing about (`SKIP=id,id` leaves out old bots).
+It leaves out bots, anyone opted out, anyone's messages from before their
+`/forgetme`, and any message holding something shaped like a key. Running it
+again adds only what is new. Supergroups only.
 
 **`/chime`** lets the bot join in unasked. After a pause in the conversation
 (by default five new messages, then 90 quiet seconds), the primary model is

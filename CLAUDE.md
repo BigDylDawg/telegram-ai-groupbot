@@ -1276,10 +1276,11 @@ If a change makes one of these tests fail, the change is wrong.
   context: the user never got a reply, so it is not conversation.
 - Store only messages addressed to the bot. With privacy mode off it receives
   every group message, and recording ordinary chatter would be both a privacy
-  problem and a token problem. There are two exceptions. The quote book
+  problem and a token problem. There are three exceptions. A group on
+  `ARCHIVE_CHAT_IDS` keeps everything (Phase 51, below). The quote book
   (Phase 30, below) keeps a line a member asked to save with `/quote`, in an
   allowlisted group or a direct chat, until it is deleted, by the owner's
-  choice. The other is a group on
+  choice. The third is a group on
   `ALLOWED_CHAT_IDS` that turned on `/monitor` (the bot's owner or the group's
   owner; the switch is `watch` in the schema), where other messages go to `chatter`, text and captions only, clipped
   to 600 characters, kept no longer than 24 hours and 500 rows, never from
@@ -1303,6 +1304,26 @@ If a change makes one of these tests fail, the change is wrong.
   messages since the last one followed by 90 quiet seconds, timed on
   `message.date`, because updates are handled one at a time and a slow reply
   queues the rest.
+- **A group's whole history can be kept for good, and only Claude is shown it.**
+  (Phase 51, PROJECT_PLAN.md 5.39, `ARCHIVE_CHAT_IDS`, empty by default,
+  `db/archive.py`, `handlers/archive.py`, migration 0035.) The owner's choices
+  on 2026-12-17: everyone's messages, people who left included; Claude only; the
+  group told before it starts. The group must also be on ALLOWED_CHAT_IDS with
+  `/monitor` on. No function of its own: when a Claude entry calls
+  `search_history`, the archive is searched beside the stored conversation and
+  what it finds is `_ToolOutcome.claude_only`, so `_shown_to` takes it out of
+  any other attempt, the failover included. Never put it in anything stored, a
+  job's prompt, recall or the chatter block: those reach every model. `/reset`
+  and the 90 days leave it alone; `/forgetme` and `/optout` delete that person's
+  and write `archive_forgotten`, in every chat whether or not it keeps anything,
+  so an export loaded later does not bring them back. Both scrub `archive_fts`.
+  Dropped before storing: bots, inline bots' words, anything key-shaped
+  (`chat/archive.kept_text`). An export is read by `date_unixtime`, never `date`,
+  which is the exporter's local time. **Join it to its index with CROSS JOIN,
+  index first:** left to choose, SQLite asked the index about every message, 46
+  seconds over a few hundred thousand against 0.2. Time any change to a query here on a table
+  that size, since no test would notice. Log counts, and a database error by its
+  kind only, as its text quotes the message.
 - **Chiming in is checked after a pause, never on each message as it arrives,
   and it is the lowest priority traffic the bot sends.** `handlers/chime.py` polls every 20 seconds
   (never a timer per chat); a lull is `CHIME_MIN_MESSAGES` kept messages since
@@ -1524,7 +1545,7 @@ If a change makes one of these tests fail, the change is wrong.
   (`commands.purge_history`) deletes by time across every chat. Anything the
   bot tells people about how long it keeps things (`/help`, `/forgetme`) reads
   the number through `commands.keep_days`, never a literal, so the setting and
-  the promise cannot drift. `usage`, `quotes` and `birthdays` are the tables
+  the promise cannot drift. `usage`, `quotes`, `birthdays` and `archive` are the tables
   deliberately left alone: `usage` holds spend per chat and, since migration
   0015, nobody's ID, and `quotes` (Phase 30) and `birthdays` (Phase 38) are
   kept until deleted by the owner's choice. The purge does take `rsvps` and

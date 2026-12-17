@@ -150,6 +150,10 @@ def found_block(request: HistoryRequest, found: str) -> str:
     )
 
 
+# The find, when only a search Claude alone may see the results of had one.
+NOTHING_NEWER = "(Nothing more recent matched.)"
+
+
 def nothing_block(request: HistoryRequest) -> str:
     return (
         f"[You searched earlier messages in this chat for {request.described()} and nothing "

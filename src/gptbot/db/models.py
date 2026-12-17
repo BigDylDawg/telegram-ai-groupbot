@@ -410,6 +410,50 @@ class Chatter(Base):
     )
 
 
+class ArchivedMessage(Base):
+    """A group message kept for good, in a chat on ARCHIVE_CHAT_IDS (Phase 51).
+
+    Loaded from a Telegram export and added to as people write. Outside
+    HISTORY_KEEP_DAYS, the purges and /reset: deleted by the sender's
+    /forgetme and an owner's /optout. Found only when the model searches for
+    it, and shown to Claude models alone. Never the bot's own messages.
+    """
+
+    __tablename__ = "archive"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # "Name (@handle, id N)", as chatter has it: no role.
+    speaker: Mapped[str] = mapped_column(String(255), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    # What makes loading an export twice, or over what was saved live, add
+    # nothing. Cleared when a group becomes a supergroup, which renumbers.
+    telegram_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # When it was sent, in UTC. Read it through db.reminders.utc.
+    sent_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        Index("ix_archive_message", "chat_id", "telegram_message_id", unique=True),
+        Index("ix_archive_sent", "chat_id", "sent_at"),
+        Index("ix_archive_person", "chat_id", "user_id", "sent_at"),
+    )
+
+
+class ArchiveForgotten(Base):
+    """When someone last had their messages deleted from a chat's archive.
+
+    An export still holds them, so without this the next one loaded would
+    bring them back. Written whether or not the chat has an archive yet.
+    """
+
+    __tablename__ = "archive_forgotten"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    forgotten_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ChatOptOut(Base):
     """Someone who ran /optout in a chat: nothing they say there is kept as chatter.
 

@@ -3989,6 +3989,36 @@ Acceptance: `tests/unit/test_defuse.py`.
 | The Claude credit runs out (Phase 17) | Expected late in a busy cycle. The API refuses, a credit wall skips Claude until the reset day, and the paid OpenRouter model answers, chimes included. See 5.8. |
 | Claude declines a request (Phase 17) | A refusal is HTTP 200 with `stop_reason: "refusal"`, its own failure type, never an empty completion. Server-side fallback to another Claude model first, then the OpenRouter chain. |
 
+### 5.39 Phase 51: a group's whole history
+
+Off by default (`ARCHIVE_CHAT_IDS`). A group may have its messages kept for good
+and, from a Telegram export, what was said before the bot arrived. Asked about
+the past, a Claude model finds it through the `search_history` it already has.
+
+- **Storage.** `archive` and its FTS5 index `archive_fts` (0035), apart from
+  `messages` and `chatter`, which have their own promises. Unique by chat and
+  Telegram message ID, so an export can be loaded over live capture and again.
+- **Searching.** Two words of the question together, else any one. The first
+  and the last match always lead, since "when did we first" is a common
+  question. Each match brings up to 3 messages before and 5 after it within
+  15 minutes: chat messages are short, and a match alone said little.
+  A person alone, or a period alone, gives an even spread over the time.
+  About 4,000 tokens, 6,000 for one person.
+- **Who sees it.** The asking Claude entry and Claude failovers. A question that
+  falls through to OpenRouter is answered without it. Claude's reply is ordinary
+  conversation afterwards, as any reply is.
+- **Loading.** `make import-archive` reads the export on the host and pipes
+  messages to `gptbot.archive_load` in the container, which asks Telegram about
+  each sender once (an export does not say who is a bot).
+
+Measured on a private test database of a few hundred thousand messages: 20 seconds to load,
+100 MB, searches 0.2 to 0.35 seconds, 2 seconds to delete the person with the most.
+
+Acceptance: nothing is kept or searched for a chat not listed; another provider
+is never sent a find, on a first attempt or a failover; `/forgetme` and
+`/optout` leave no word in the index's bytes; an export never restores either;
+downgrading to 0034 removes the tables.
+
 ---
 
 ## 7. Hard rules

@@ -77,6 +77,7 @@ from gptbot.llm.flex import FlexRoutes
 from gptbot.llm.history import (
     HISTORY_TOOL,
     HISTORY_TOOL_NAME,
+    NOTHING_NEWER,
     HistoryRequest,
     HistorySearch,
     found_block,
@@ -236,6 +237,9 @@ class _ToolOutcome:
     looked_up: str | None = None
     # The reply itself, when the call carried it: nothing is asked after it.
     said: str | None = None
+    # What in `messages` only a Claude attempt may be sent (for_claude_only):
+    # a find from the chat's archive (Phase 51).
+    claude_only: tuple[str, ...] = ()
 
 
 class ModelChain:
@@ -264,6 +268,7 @@ class ModelChain:
         answer_history_tokens: int = DEFAULT_ANSWER_HISTORY_TOKENS,
         flex: FlexRoutes | None = None,
         history: HistorySearch | None = None,
+        archive: HistorySearch | None = None,
         file_capable: frozenset[str] = frozenset(),
         reminders: ReminderSetter | None = None,
         claude_only: tuple[str, ...] = (),
@@ -332,6 +337,9 @@ class ModelChain:
         # Text in the current turn meant for Claude alone, on a view from
         # for_claude_only: any other attempt is sent the turn without it.
         self._claude_only = claude_only
+        # Searches what the chat keeps for good, on a Claude entry's call to
+        # search_history alone (Phase 51). See with_history.
+        self._archive = archive
         # Off unless with_changelog turned it on for this turn: what changed
         # in the bot, for the model that asks (llm/changelog.py, Phase 36).
         self._changelog = changelog
@@ -559,14 +567,24 @@ class ModelChain:
         """
         return self._derive(self._chain, chat_id=chat_id)
 
-    def with_history(self, search: HistorySearch, tool_capable: frozenset[str]) -> ModelChain:
+    def with_history(
+        self,
+        search: HistorySearch,
+        tool_capable: frozenset[str],
+        *,
+        archive: HistorySearch | None = None,
+    ) -> ModelChain:
         """A view that lets the model ask to search this chat's older messages.
 
         `search` is the handler's, bound to the chat and to where this turn's
         window starts. Offered on the same attempts as web_search, those whose
-        every model can call tools.
+        every model can call tools. `archive` searches what the chat keeps for
+        good (Phase 51): run beside it when a Claude entry asks, and what it
+        finds is sent to Claude attempts only.
         """
-        return self._derive(self._chain, tool_capable=frozenset(tool_capable), history=search)
+        return self._derive(
+            self._chain, tool_capable=frozenset(tool_capable), history=search, archive=archive
+        )
 
     def with_reminders(self, setter: ReminderSetter, tool_capable: frozenset[str]) -> ModelChain:
         """A view that lets the model ask for a reminder to be set (Phase 33).
@@ -723,6 +741,7 @@ class ModelChain:
         written: list[str] | None = None,
         background: tuple[str, ...] | None = None,
         history: HistorySearch | None = None,
+        archive: HistorySearch | None = None,
         file_capable: frozenset[str] | None = None,
         reminders: ReminderSetter | None = None,
         claude_only: tuple[str, ...] | None = None,
@@ -762,6 +781,7 @@ class ModelChain:
             answer_history_tokens=self._answer_history_tokens,
             flex=self._flex,
             history=history if history is not None else self._history,
+            archive=archive if archive is not None else self._archive,
             file_capable=file_capable if file_capable is not None else self._file_capable,
             reminders=reminders if reminders is not None else self._reminders,
             claude_only=claude_only if claude_only is not None else self._claude_only,
@@ -888,12 +908,13 @@ class ModelChain:
                 finish_reason="stop",
             )
 
-        rest = self._having_used(outcome.looked_up) if outcome.looked_up else None
+        view = self.for_claude_only(outcome.claude_only) if outcome.claude_only else self
+        rest = view._having_used(outcome.looked_up) if outcome.looked_up else None
         try:
             if rest is not None and rest._offers_tools:
                 answer = await rest._complete_turn(outcome.messages, kept=outcome.kept)
             else:
-                answer = await self._complete_attempts(
+                answer = await view._complete_attempts(
                     outcome.messages, offer_tools=False, kept=outcome.kept
                 )
         except LLMError:
@@ -1216,11 +1237,12 @@ class ModelChain:
             yield replace(first, tool_calls=(), finish_reason="stop")
             return
         prior = combined_usage(first.tokens, outcome.spent)
-        rest = self._having_used(outcome.looked_up) if outcome.looked_up else None
+        view = self.for_claude_only(outcome.claude_only) if outcome.claude_only else self
+        rest = view._having_used(outcome.looked_up) if outcome.looked_up else None
         following: AsyncIterator[ContentDelta | Working | ImageReady | StreamFinished] = (
             rest._stream_turn(outcome.messages, kept=outcome.kept)
             if rest is not None and rest._offers_tools
-            else self._stream_attempts(outcome.messages, offer_tools=False, kept=outcome.kept)
+            else view._stream_attempts(outcome.messages, offer_tools=False, kept=outcome.kept)
         )
         try:
             async for later in following:
@@ -2176,16 +2198,31 @@ class ModelChain:
                 found = await self._history(request)
             except Exception:
                 log.exception("history_search_failed")
+        older: str | None = None
+        # Only a Claude entry's call: no other API is sent what the chat keeps
+        # for good (Phase 51, the owner's choice).
+        if request is not None and self._archive is not None and model and is_claude(model):
+            try:
+                older = await self._archive(request)
+            except Exception:
+                log.exception("archive_search_failed")
+        if older:
+            found = found or NOTHING_NEWER
         block = (
             found_block(request, found)
             if request is not None and found
             else nothing_block(request or HistoryRequest(query=""))
         )
-        log.info("history_searched", found=bool(found), chars=len(found or ""))
+        if older:
+            block = f"{block}\n{older}"
+        log.info(
+            "history_searched", found=bool(found), chars=len(found or ""), older=len(older or "")
+        )
         return _ToolOutcome(
             messages=with_results(messages, block),
             kept=self._kept(messages, block, model, lean=False),
             looked_up=HISTORY_TOOL_NAME,
+            claude_only=(older,) if older else (),
         )
 
     async def _set_reminder(

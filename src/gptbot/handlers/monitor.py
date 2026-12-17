@@ -7,10 +7,10 @@ db/chatter.py.
 from __future__ import annotations
 
 import datetime as dt
-from typing import cast
+from typing import Any, cast
 
 from sqlalchemy.exc import SQLAlchemyError
-from telegram import Update
+from telegram import Message, Update
 from telegram.constants import ChatType, ParseMode
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
@@ -18,8 +18,9 @@ from telegram.ext import ContextTypes
 from gptbot.chat import chatter as window
 from gptbot.core.identity import CHAT_OWNER_ROLES
 from gptbot.core.reply import reply
-from gptbot.db import birthdays, chatter, notes, preferences, quotes, rsvps, workspaces
+from gptbot.db import archive, birthdays, chatter, notes, preferences, quotes, rsvps, workspaces
 from gptbot.db.session import Database
+from gptbot.handlers.archive import archived
 from gptbot.handlers.chat import CHATTER_PURGE_KEY, DB_KEY, albums_of, allowlisted_group
 from gptbot.handlers.commands import owner_or_role
 from gptbot.log import get_logger
@@ -48,6 +49,11 @@ message stays until it ages out.
 the group's owner)
 /monitor off  stop for everyone and delete what was kept (the bot's owner or the \
 group's owner)"""
+# Added to it in a chat that keeps its messages for good (Phase 51).
+KEPT_FOR_GOOD = (
+    "\n\nThis group also keeps every message for good, so I can look things up from long ago "
+    "when asked. /forgetme deletes yours from that too."
+)
 MONITORING_OFF = (
     "<b>Monitoring is off</b>\n\n"
     "I see only messages addressed to me, and keep nothing else. The bot's owner or "
@@ -56,6 +62,9 @@ MONITORING_OFF = (
 ALREADY_ON = "Monitoring is already on here. /monitor shows what that means."
 TURNED_OFF = "Monitoring is off. I deleted the {removed} messages I had kept, and keep nothing new."
 CHIME_OFF_TOO = " Chiming in is off too."
+ARCHIVE_STAYS = (
+    " The older messages this group keeps for good stay, and nothing new is added to them."
+)
 USAGE = "Send /monitor on or /monitor off, or just /monitor to see what it does."
 DIRECT_CHAT = "Monitoring is for groups. In a direct chat every message is already for me."
 NOT_ALLOWLISTED = "I can only monitor a group that is allowlisted as a whole."
@@ -73,6 +82,7 @@ OPTED_OUT = (
 ALREADY_OUT = "{name} is already opted out here. /optin as a reply to them undoes it."
 # Said after either, when the quote book held any of theirs (Phase 30).
 QUOTES_GONE = " I also deleted {quotes} of their quotes from the quote book."
+ARCHIVE_GONE = " I also deleted {kept:,} of their messages from the ones this group keeps for good."
 OPTED_IN = "Done. When monitoring is on here, I keep {name}'s messages again."
 NOT_OUT = "{name} was not opted out here."
 NO_TARGET = "Reply to someone's message with /optout or /optin to choose whether I keep theirs."
@@ -82,6 +92,11 @@ JOIN_NOTICE = (
     f"Welcome. This chat has /monitor on, so I keep the last {_HOURS} hours of its messages "
     "as context. Ask the bot's owner or the group's owner if you would rather I kept none "
     "of yours."
+)
+JOIN_NOTICE_KEPT = (
+    "Welcome. This group keeps its messages for good, so I can look things up when someone "
+    "asks. /forgetme deletes yours. Ask the bot's owner or the group's owner if you would "
+    "rather I kept none."
 )
 NOTHING_IN_DIRECT = (
     "Nothing to opt out of here. I only keep messages in groups that turned on /monitor."
@@ -114,6 +129,10 @@ async def purge_chatter(context: object) -> None:
         )
 
 
+def _on_text(message: Message, bot_data: dict[str, Any]) -> str:
+    return MONITORING_ON + (KEPT_FOR_GOOD if archived(bot_data, message.chat_id) else "")
+
+
 async def monitor_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show whether this group is monitored, or switch it: /monitor on, /monitor off.
 
@@ -133,7 +152,11 @@ async def monitor_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not argument:
         async with database.session() as db:
             on = await preferences.watching(db, message.chat_id)
-        await reply(message, MONITORING_ON if on else MONITORING_OFF, parse_mode=ParseMode.HTML)
+        await reply(
+            message,
+            _on_text(message, bot_data) if on else MONITORING_OFF,
+            parse_mode=ParseMode.HTML,
+        )
         return
     if argument not in ("on", "off"):
         await reply(message, USAGE)
@@ -170,11 +193,13 @@ async def monitor_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if was_on:
             await reply(message, ALREADY_ON)
         else:
-            await reply(message, MONITORING_ON, parse_mode=ParseMode.HTML)
+            await reply(message, _on_text(message, bot_data), parse_mode=ParseMode.HTML)
         return
     await reply(
         message,
-        TURNED_OFF.format(removed=removed) + (CHIME_OFF_TOO if was_chiming else ""),
+        TURNED_OFF.format(removed=removed)
+        + (CHIME_OFF_TOO if was_chiming else "")
+        + (ARCHIVE_STAYS if archived(bot_data, message.chat_id) else ""),
     )
 
 
@@ -203,6 +228,10 @@ async def opt_out(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         born = await birthdays.remove(db, message.chat_id, user_id)
         # And the sandboxes holding files of theirs (Phase 43).
         boxes = await workspaces.forget_person(db, message.chat_id, user_id)
+        # And what the group keeps for good (Phase 51), now and from any export.
+        old = await archive.forget_person(
+            db, message.chat_id, user_id, now=dt.datetime.now(tz=dt.UTC)
+        )
     albums_of(context.application.bot_data).forget_person(message.chat_id, user_id)
     log.info(
         "chatter_opted_out",
@@ -214,9 +243,11 @@ async def opt_out(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         rsvp_answers=answered,
         birthday=born,
         workspace_files=boxes,
+        archive=old,
     )
     said = OPTED_OUT.format(name=name, removed=removed) if new else ALREADY_OUT.format(name=name)
-    await reply(message, said + (QUOTES_GONE.format(quotes=quoted) if quoted else ""))
+    said += QUOTES_GONE.format(quotes=quoted) if quoted else ""
+    await reply(message, said + (ARCHIVE_GONE.format(kept=old) if old else ""))
 
 
 async def opt_in(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -287,7 +318,8 @@ async def on_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         log.debug("new_members_ignored", chat_id=message.chat_id, people=len(people))
         return
     try:
-        await reply(message, JOIN_NOTICE)
+        kept = archived(bot_data, message.chat_id)
+        await reply(message, JOIN_NOTICE_KEPT if kept else JOIN_NOTICE)
     except TelegramError as exc:
         log.warning("monitor_notice_failed", chat_id=message.chat_id, error=str(exc)[:200])
         return

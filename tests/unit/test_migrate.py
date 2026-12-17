@@ -681,3 +681,31 @@ async def test_0031_adds_announcements_and_downgrades_cleanly(tmp_path: Path) ->
 
     await asyncio.to_thread(migrate, url, "0030", down=True)
     assert "announcements" not in tables_in(target)
+
+
+ARCHIVE_OBJECTS = {
+    "archive_fts",
+    "archive_fts_insert",
+    "archive_fts_delete",
+    "archive_fts_update",
+}
+
+
+async def test_0035_builds_the_archive_the_models_do_and_downgrades(tmp_path: Path) -> None:
+    from gptbot.db.session import Database
+
+    def schema(path: Path) -> dict[str, str]:
+        with connect(path) as db:
+            rows = list(db.execute("select name, sql from sqlite_master where sql is not null"))
+        return {n: " ".join(sql.split()) for n, sql in rows if n in ARCHIVE_OBJECTS}
+
+    migrated, created = tmp_path / "migrated.db", tmp_path / "created.db"
+    await upgrade_to_head(url_for(migrated))
+    database = Database(url_for(created))
+    await database.create_all()
+    await database.aclose()
+    assert set(schema(migrated)) == ARCHIVE_OBJECTS
+    assert schema(migrated) == schema(created)
+
+    await asyncio.to_thread(migrate, url_for(migrated), "0034", down=True)
+    assert not any(name.startswith("archive") for name in tables_in(migrated))

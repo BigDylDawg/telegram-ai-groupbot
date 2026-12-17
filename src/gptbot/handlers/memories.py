@@ -9,6 +9,7 @@ is nothing to misread and nothing to bill.
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import cast
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -19,7 +20,7 @@ from telegram.ext import ContextTypes
 from gptbot.chat import memories as remembered
 from gptbot.core.identity import CHAT_OWNER_ROLES
 from gptbot.core.reply import reply
-from gptbot.db import birthdays, chatter, memories, notes, quotes, rsvps, workspaces
+from gptbot.db import archive, birthdays, chatter, memories, notes, quotes, rsvps, workspaces
 from gptbot.db.models import Memory
 from gptbot.db.session import Database
 from gptbot.handlers.chat import DB_KEY, albums_of
@@ -66,6 +67,10 @@ RSVPS_FORGOTTEN = (
 )
 BIRTHDAY_FORGOTTEN = " I also removed your birthday."
 FILES_FORGOTTEN = " I also dropped my way back to files you sent me or had me make."
+ARCHIVE_FORGOTTEN = (
+    " I also deleted {old:,} of your messages from the ones this group keeps for good. What you "
+    "write from now on is kept again unless an owner opts you out."
+)
 NOTHING_TO_FORGET = (
     "I have nothing remembered and no kept messages from you here. " + CONVERSATION_STAYS
 )
@@ -188,6 +193,10 @@ async def forget_me(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         born = await birthdays.remove(db, message.chat_id, user_id)
         # And the sandboxes holding files of theirs (Phase 43).
         boxes = await workspaces.forget_person(db, message.chat_id, user_id)
+        # And what the group keeps for good (Phase 51), now and from any export.
+        old = await archive.forget_person(
+            db, message.chat_id, user_id, now=dt.datetime.now(tz=dt.UTC)
+        )
     albums_of(context.application.bot_data).forget_person(message.chat_id, user_id)
     log.info(
         "memories_forgotten",
@@ -199,9 +208,10 @@ async def forget_me(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         rsvp_answers_removed=answered,
         birthday_removed=born,
         workspace_files_removed=boxes,
+        archive_removed=old,
     )
     days = keep_days(context.application.bot_data)
-    if not any((facts, messages, noted, quoted, answered, born, boxes)):
+    if not any((facts, messages, noted, quoted, answered, born, boxes, old)):
         await reply(message, NOTHING_TO_FORGET.format(days=days))
         return
     said = FORGOTTEN.format(facts=facts, messages=messages, days=days)
@@ -215,6 +225,8 @@ async def forget_me(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         said += BIRTHDAY_FORGOTTEN
     if boxes:
         said += FILES_FORGOTTEN
+    if old:
+        said += ARCHIVE_FORGOTTEN.format(old=old)
     await reply(message, said)
 
 

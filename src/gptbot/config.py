@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # instead. Covered by test_config.py::test_csv_ids_parse_from_real_env.
     allowed_user_ids: Annotated[set[int], NoDecode] = Field(default_factory=set)
     allowed_chat_ids: Annotated[set[int], NoDecode] = Field(default_factory=set)
+    # Groups whose messages are kept for good and searched when Claude is asked
+    # about the past (Phase 51). Each must be on ALLOWED_CHAT_IDS and have
+    # /monitor on. Tell the people in one before adding it: PROJECT_PLAN.md 5.39.
+    archive_chat_ids: Annotated[set[int], NoDecode] = Field(default_factory=set)
 
     # Who operates this bot, as distinct from who may talk to it. The allowlist
     # is a flat set and says nothing about authority, and the only other notion
@@ -304,7 +308,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = False
 
-    @field_validator("allowed_user_ids", "allowed_chat_ids", mode="before")
+    @field_validator("allowed_user_ids", "allowed_chat_ids", "archive_chat_ids", mode="before")
     @classmethod
     def _parse_id_set(cls, value: object) -> object:
         """Accept "1,2,3" from the environment as well as a real collection."""

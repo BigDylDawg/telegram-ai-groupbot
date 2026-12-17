@@ -116,6 +116,9 @@ class Receipts:
             if url in links.values():
                 continue
             label = f"{receipt.day.day} {receipt.day:%b}"
+            if dt.datetime.now(tz=dt.UTC).date() - receipt.day > dt.timedelta(days=300):
+                # From a chat's archive (Phase 51), which goes back years.
+                label += f" {receipt.day.year}"
             while label in links:
                 label += "."
             links[label] = url

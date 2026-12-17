@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from gptbot.db import notes, recall
+from gptbot.db import archive, notes, recall
 from gptbot.db.models import Base
 from gptbot.log import get_logger
 
@@ -72,7 +72,7 @@ class Database:
         """
         async with self._engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
-            for statement in (*recall.SCHEMA, *notes.SCHEMA):
+            for statement in (*recall.SCHEMA, *notes.SCHEMA, *archive.SCHEMA):
                 await connection.exec_driver_sql(statement)
 
     async def healthy(self) -> bool:

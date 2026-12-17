@@ -32,6 +32,7 @@ from gptbot.config import Settings
 from gptbot.core.traffic import TrafficCounter
 from gptbot.db import chat_moves
 from gptbot.db.session import Database
+from gptbot.handlers import archive
 from gptbot.handlers.chat import (
     ALLOWED_CHATS_KEY,
     CLAUDE_KEY,
@@ -90,6 +91,8 @@ def follow(bot_data: dict[str, Any], moves: Iterable[tuple[int, int]]) -> set[in
         return set()
     moves = list(moves)
     listed = {old for old, _ in moves if old in settings.allowed_chat_ids}
+    for old, new in moves:
+        archive.follow(bot_data, old, new)
     # From the set as it stands, never rebuilt from the settings: those keep
     # every old ID the guard was given, and an earlier move's would come back.
     current = bot_data.get(ALLOWED_CHATS_KEY)

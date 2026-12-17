@@ -54,7 +54,13 @@ found = set()
 for sql in (
     "select distinct speaker from messages where speaker is not null",
     "select distinct speaker from chatter",
+    # Everyone in a group's kept history, people who left long ago included.
+    "select distinct speaker from archive where speaker not like 'Deleted account (%'",
 ):
+    if "from archive" in sql and not db.execute(
+        "select 1 from sqlite_master where name = 'archive'"
+    ).fetchone():
+        continue  # A running bot from before the table was added.
     for (label,) in db.execute(sql):
         name, _, rest = label.partition(" (")
         found.add("name\t" + name)

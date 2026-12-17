@@ -312,6 +312,8 @@ def labels_for(person: str, labels: Sequence[str]) -> list[str]:
         lambda name, handle, number: (
             len(plain) >= 3 and any(word.startswith(plain) for word in _WORD.findall(name))
         ),
+        # "gull" for Seagull: people shorten a name from either end.
+        lambda name, handle, number: len(plain) >= 4 and plain in name,
     )
     # A label as a whole, "tam (@t4mmy, id 243)", is how the model sees them.
     number = speaker_id(person)

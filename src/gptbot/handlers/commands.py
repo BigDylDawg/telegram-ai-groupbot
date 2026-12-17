@@ -46,6 +46,7 @@ from gptbot.db.models import SMOKE
 from gptbot.db.session import Database
 from gptbot.handlers import chat as chat_handler
 from gptbot.handlers import drawing
+from gptbot.handlers.archive import archived
 from gptbot.handlers.chat import (
     BUDGET_USD_KEY,
     CATALOGUE_KEY,
@@ -117,7 +118,7 @@ The bot remembers the recent conversation in each chat, so you can ask a
 follow-up without repeating yourself. Reply to a message to point at it
 directly: whatever you quote is used as context, and a photo, PDF or text file
 is read, whoever posted it. An album of photos is read whole. What is said to the bot is
-deleted after {days} days, and /reset deletes a chat's at once.{notes}
+deleted after {days} days, and /reset deletes a chat's at once.{notes}{archive}
 
 Anything you /remember stays until someone deletes it, and /reset does not
 touch it. It is kept per chat, so something you tell the bot privately never
@@ -190,6 +191,15 @@ NOTES = (
 )
 
 
+# Shown only in a group whose messages are kept for good (Phase 51).
+ARCHIVE = """
+
+This group's messages are also kept for good, with the ones not sent to the
+bot and any older history that was loaded. Ask about something from long ago
+and a Claude model can look it up. /reset and the {days} days leave them alone;
+/forgetme deletes yours, and an owner's /optout stops any more being kept."""
+
+
 # The lines only the bot's owner can use, put into /help's command list for
 # the owner alone (Phase 41): everyone else's menu leaves them out too. One
 # line per entry of `bot.OWNER_COMMANDS`, which a test holds equal. They fill
@@ -200,7 +210,7 @@ OWNER_ONLY_HELP = """\
 """
 
 
-def help_text(bot_data: dict[str, Any], *, owner: bool = False) -> str:
+def help_text(bot_data: dict[str, Any], *, owner: bool = False, chat_id: int | None = None) -> str:
     """/help as this deployment runs: its retention, and pictures only if they are on.
 
     The owner-only commands appear only for `owner`, the bot's owner asking
@@ -214,6 +224,11 @@ def help_text(bot_data: dict[str, Any], *, owner: bool = False) -> str:
     claude = bot_data.get(chat_handler.CLAUDE_KEY)
     opens = isinstance(claude, ClaudeClient) and CODE_TOOL_NAME in claude.server_tools()
     noted = NOTES if bot_data.get(NOTES_ON_KEY) else ""
+    kept = (
+        ARCHIVE.format(days=keep_days(bot_data))
+        if chat_id is not None and archived(bot_data, chat_id)
+        else ""
+    )
     return HELP.format(
         version=escape(changes.VERSION),
         days=keep_days(bot_data),
@@ -222,6 +237,7 @@ def help_text(bot_data: dict[str, Any], *, owner: bool = False) -> str:
         marks=MARKS if bot_data.get(chat_handler.MARKS_KEY) else "",
         harder=HARDER if bot_data.get(chat_handler.THINK_HARD_KEY) else "",
         notes=noted,
+        archive=kept,
         owner=OWNER_ONLY_HELP if owner else "",
     )
 
@@ -252,7 +268,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if message is None:
         return
     owner = is_bot_owner(update, context) and message.chat.type == ChatType.PRIVATE
-    for part in help_parts(help_text(context.application.bot_data, owner=owner)):
+    text = help_text(context.application.bot_data, owner=owner, chat_id=message.chat_id)
+    for part in help_parts(text):
         await reply(message, part, parse_mode=ParseMode.HTML)
 
 

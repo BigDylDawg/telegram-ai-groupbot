@@ -39,7 +39,7 @@ RUN_REVISION := docker run --rm --user $(shell id -u):$(shell id -g) -v $(CURDIR
 DEV_IMAGE_DEP := dev-image
 endif
 
-.PHONY: help install dev-image build run deploy savelogs probe test lint fmt typecheck migrate revision check publish pull-public clean
+.PHONY: help install import-archive dev-image build run deploy savelogs probe test lint fmt typecheck migrate revision check publish pull-public clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -97,6 +97,9 @@ health: ## Show the running bot's health JSON
 
 logs: ## Follow the logs
 	docker compose logs -f
+
+import-archive: ## Load a Telegram export into a group's kept history. FILE=result.zip, DRY=1 only counts, SKIP=id,id
+	python3 scripts/import_archive.py "$(FILE)" $(if $(DRY),--dry) $(if $(SKIP),--skip "$(SKIP)")
 
 logreview: ## Summarise the logs. make logreview SINCE=24h
 	scripts/logreview.sh $(or $(SINCE),24h)

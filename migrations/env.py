@@ -55,10 +55,10 @@ def include_name(name: str | None, type_: str, parent_names: object) -> bool:
     migration that drops them.
     """
     del parent_names
-    # notes_fts (0023) is built the same way, for the daily notes.
-    return not (
-        type_ == "table" and name is not None and name.startswith(("messages_fts", "notes_fts"))
-    )
+    # notes_fts (0023) is built the same way, for the daily notes, and
+    # archive_fts (0035) for the messages a chat keeps for good.
+    built = ("messages_fts", "notes_fts", "archive_fts")
+    return not (type_ == "table" and name is not None and name.startswith(built))
 
 
 def run_migrations_offline() -> None:
