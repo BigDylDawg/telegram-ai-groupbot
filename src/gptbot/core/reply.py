@@ -41,8 +41,8 @@ from telegram import (
     LinkPreviewOptions,
     Message,
 )
-from telegram.constants import DiceEmoji, ParseMode
-from telegram.error import BadRequest, RetryAfter
+from telegram.constants import ChatType, DiceEmoji, ParseMode
+from telegram.error import BadRequest, RetryAfter, TelegramError
 
 from gptbot.log import get_logger
 
@@ -90,14 +90,16 @@ def retry_seconds(exc: RetryAfter) -> float:
     return hint.total_seconds() if isinstance(hint, dt.timedelta) else float(hint)
 
 
-async def _flood_safe[T](send: Callable[[], Awaitable[T]], chat_id: int) -> T:
+async def _flood_safe[T](
+    send: Callable[[], Awaitable[T]], chat_id: int, *, attempts: int = FLOOD_ATTEMPTS
+) -> T:
     """`send()`, waiting out flood control a bounded number of times."""
-    for attempt in range(FLOOD_ATTEMPTS):
+    for attempt in range(attempts):
         try:
             return await send()
         except RetryAfter as exc:
             wait = retry_seconds(exc)
-            if wait > MAX_FLOOD_WAIT or attempt + 1 == FLOOD_ATTEMPTS:
+            if wait > MAX_FLOOD_WAIT or attempt + 1 == attempts:
                 raise
             log.info("flood_wait", chat_id=chat_id, seconds=wait, attempt=attempt + 1)
             await _sleep(wait + FLOOD_MARGIN)
@@ -137,11 +139,13 @@ async def reply(
     parse_mode: str | None = None,
     reply_markup: InlineKeyboardMarkup | None = None,
     link_preview_options: LinkPreviewOptions | None = None,
+    attempts: int = FLOOD_ATTEMPTS,
 ) -> Message:
     """Reply to `message`, falling back to a plain send if it has been deleted.
 
     `link_preview_options` None is Telegram's default, a full-size card of
     the first link: the bot's answers pass `link_preview`'s instead.
+    `attempts` of 1 raises flood control rather than waiting it out.
     """
     try:
         return await _flood_safe(
@@ -152,6 +156,7 @@ async def reply(
                 link_preview_options=link_preview_options,
             ),
             message.chat_id,
+            attempts=attempts,
         )
     except BadRequest as exc:
         if not _target_is_gone(exc):
@@ -171,7 +176,40 @@ async def reply(
                 link_preview_options=link_preview_options,
             ),
             message.chat_id,
+            attempts=attempts,
         )
+
+
+async def reply_status(message: Message, html: str) -> int | None:
+    """Reply with a progress line (core/progress.py). Its message ID, or None if it was not sent.
+
+    As `reply` sends, since the answer takes this message over, but tried once:
+    in slow mode the interval belongs to the answer. And not at all where slow
+    mode outlasts MAX_FLOOD_WAIT. A line no answer takes over is deleted, and
+    the picture, file or apology sent instead would be refused, not waited for.
+    """
+    try:
+        if await _slow_mode(message) > MAX_FLOOD_WAIT:
+            return None
+        sent = await reply(
+            message,
+            html,
+            parse_mode=ParseMode.HTML,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+            attempts=1,
+        )
+    except TelegramError as exc:
+        log.info("status_not_sent", chat_id=message.chat_id, error=str(exc)[:200])
+        return None
+    return sent.message_id
+
+
+async def _slow_mode(message: Message) -> float:
+    """The chat's slow mode in seconds, 0 without one. Asked of Telegram: no message says."""
+    if message.chat.type != ChatType.SUPERGROUP:
+        return 0.0
+    delay = (await message.get_bot().get_chat(message.chat_id)).slow_mode_delay
+    return delay.total_seconds() if isinstance(delay, dt.timedelta) else float(delay or 0)
 
 
 def _upload_time(size: int) -> dict[str, float]:

@@ -9,6 +9,11 @@ Probed 2026-12-16: a ping at 52 minutes kept the entry alive at 75. One sent
 after the entry had gone is billed as a full write, so a ping is never sent
 late, and one that read nothing is the last.
 
+A search tool given a place carries that place's date, ahead of everything else
+in the request, so at its midnight the whole entry is unreadable (probed
+2026-12-17: the same chat with a zone whose day had just turned read nothing and
+wrote it all, and with one whose day had not read it all).
+
 What is kept is the request up to the history breakpoint, in memory only. The
 turn itself (the question, kept messages, recall, facts) sits after that and is
 never kept.
@@ -19,6 +24,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass
 from typing import Any
+from zoneinfo import ZoneInfo
 
 # Measured from when the last request was sent. The job runs every minute, so
 # a ping is due well before it is too late.
@@ -62,6 +68,24 @@ def ping_params(params: dict[str, Any]) -> dict[str, Any] | None:
         return None
     kept = {key: value for key, value in params.items() if key not in _DROPPED}
     return {**kept, "messages": [*turns[:-1], _FILLER], "max_tokens": 0}
+
+
+def day_turned(kept: Kept, now: dt.datetime) -> bool:
+    """Whether the search tool's date has changed since the cache was last used.
+
+    In the zone the request itself named. False with no zone or no search tool,
+    neither measured: a ping then finds out, and is the last if it missed.
+    """
+    for tool in kept.params["tools"]:
+        zone = (tool.get("user_location") or {}).get("timezone")
+        if not zone:
+            continue
+        try:
+            place = ZoneInfo(zone)
+        except KeyError, ValueError, OSError:
+            return False
+        return kept.used_at.astimezone(place).date() != now.astimezone(place).date()
+    return False
 
 
 def due(kept: Kept, now: dt.datetime) -> bool:

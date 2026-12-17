@@ -15,6 +15,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -51,6 +52,7 @@ from gptbot.core.attachments import (
 from gptbot.core.formatting import main_source, model_tag, sources_footer, split_for_render
 from gptbot.core.identity import RoleCache
 from gptbot.core.markdown import fold_html, to_html
+from gptbot.core.progress import QUIET_SECONDS, Pause, Progress, with_pauses
 from gptbot.core.ratelimit import RateLimiter
 from gptbot.core.reply import (
     link_preview,
@@ -60,6 +62,7 @@ from gptbot.core.reply import (
     reply_html_reporting,
     reply_media_group,
     reply_photo,
+    reply_status,
 )
 from gptbot.core.rich import MAX_RICH_CHARS, edit_to_rich, reply_rich, rich_text
 from gptbot.core.streaming import StreamRenderer, taken_over
@@ -104,7 +107,7 @@ from gptbot.llm.providers import is_claude
 from gptbot.llm.reminder import ReminderOutcome, asked_note
 from gptbot.llm.search import Citation, WebSearch
 from gptbot.llm.spend import Wall, free_entries, next_credit_refresh
-from gptbot.llm.stream import ContentDelta, TokenUsage
+from gptbot.llm.stream import ContentDelta, TokenUsage, Working
 from gptbot.llm.workspace import UNOPENED_NOTE, Workspace, safe_name, upload_part, workspace_note
 from gptbot.log import get_logger
 
@@ -130,6 +133,8 @@ RICH_KEY = "rich_math"
 # Whether a reply with a table, or too long for one message, and /compare go
 # out as one rich message (Phase 40f, RICH_REPLIES).
 RICH_REPLIES_KEY = "rich_replies"
+# Whether a slow streamed reply says what it is doing (Phase 47, PROGRESS_LINES).
+PROGRESS_KEY = "progress_lines"
 VISION_KEY = "vision_models"
 CATALOGUE_KEY = "catalogue"
 FLEX_KEY = "flex_routes"
@@ -2356,6 +2361,7 @@ async def _generate(
                 fold=fold,
                 rich=_rich(bot_data),
                 replies=_rich_replies(bot_data),
+                progress=bool(bot_data.get(PROGRESS_KEY, False)),
             )
         else:
             completion = await chain.complete(payload)
@@ -3362,6 +3368,7 @@ async def _stream_reply(
     fold: bool = False,
     rich: bool = False,
     replies: bool = False,
+    progress: bool = False,
 ) -> tuple[
     str,
     str | None,
@@ -3393,6 +3400,10 @@ async def _stream_reply(
     With `replies` (Phase 40f), so does one carrying a table, and an answer
     that streamed into several messages becomes one rich message, the first
     edited to hold it all and the rest deleted, when it fits one.
+
+    With `progress` (Phase 47), a stream silent for a few seconds while a tool
+    runs says which, until text arrives. A line no text took over is deleted,
+    however the turn ends.
     """
     answer = ""
     served_by: str | None = None
@@ -3435,10 +3446,27 @@ async def _stream_reply(
     renderer = StreamRenderer(send, edit)
     # Recall marks out as they arrive, never on screen even for a moment.
     marks = receipts.filter()
+    work = Progress()
 
+    async def show_work() -> None:
+        # The typing indicator goes on beside a line of its own: nothing of the
+        # answer is there yet.
+        line = work.due()
+        if line is not None and await renderer.show_status(line, partial(reply_status, message)):
+            log.info("progress_shown", chat_id=message.chat_id, under_text=renderer.started)
+
+    events = chain.stream(payload)
+    paced = with_pauses(events, QUIET_SECONDS) if progress else None
     try:
-        async for event in chain.stream(payload):
-            if isinstance(event, ContentDelta):
+        async for event in events if paced is None else paced:
+            if isinstance(event, Pause):
+                work.paused()
+                await show_work()
+            elif isinstance(event, Working):
+                work.started(event.kind)
+                await show_work()
+            elif isinstance(event, ContentDelta):
+                work.answered()
                 if event.takes_over:
                     # Another model has the reply from here: end the first
                     # one's part cleanly before its words follow.
@@ -3452,8 +3480,13 @@ async def _stream_reply(
                 shown = marks.feed(event.text)
                 answer += shown
                 if shown:
+                    # As `send` does, for an answer that takes over a progress
+                    # message and so is never sent.
+                    await typing.stop()
                     await renderer.feed(shown)
             elif isinstance(event, ImageReady):
+                work.answered()
+                await _drop_status(message, renderer)
                 await on_image(event.image)
             else:
                 served_by = event.model
@@ -3477,7 +3510,13 @@ async def _stream_reply(
         answer += rest + TRUNCATED
         truncated = True
         await renderer.feed(rest + TRUNCATED)
-    else:
+    finally:
+        if paced is not None:
+            await paced.aclose()
+        # There is one only when no text took it over: a failure, or a reply
+        # that is only a file.
+        await _drop_status(message, renderer)
+    if not truncated:
         rest = marks.flush()
         answer += rest
         if rest:
@@ -3515,6 +3554,17 @@ async def _stream_reply(
         dropped_edits=renderer.dropped_edits,
     )
     return answer, served_by, tokens, citations, provider, files, workspace, finish_reason
+
+
+async def _drop_status(message: Message, renderer: StreamRenderer) -> None:
+    """Delete a progress message the answer did not take over. Never raises."""
+    status = renderer.drop_status()
+    if status is None:
+        return
+    try:
+        await message.get_bot().delete_message(chat_id=message.chat_id, message_id=status)
+    except TelegramError as exc:
+        log.warning("status_not_deleted", chat_id=message.chat_id, error=str(exc)[:200])
 
 
 async def _upgrade_to_rich(

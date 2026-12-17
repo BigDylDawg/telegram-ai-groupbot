@@ -327,9 +327,9 @@ class TestFilesComeBack:
             )
         )
 
-        assert len(events) == 1
-        assert isinstance(events[0], StreamFinished)
-        assert events[0].files == ("file_a",)
+        [done] = [event for event in events if isinstance(event, StreamFinished)]
+        assert done.files == ("file_a",)
+        assert not any(isinstance(event, ContentDelta) for event in events)
 
     async def test_switched_off_none_is_sent_and_each_is_still_deleted(self) -> None:
         """Search and fetch filter pages with code of their own, which is not the switch."""

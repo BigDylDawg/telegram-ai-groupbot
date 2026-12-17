@@ -92,7 +92,7 @@ from gptbot.llm.pdf_links import MAX_LINKED_PDF_PAGES, MEASURE_PROMPT
 from gptbot.llm.providers import claude_entry, claude_model_id, is_claude
 from gptbot.llm.reminder import REMINDER_TOOL_NAME
 from gptbot.llm.search import MAX_SEARCHES, SEARCH_TOOL_NAME, Citation, ToolCall
-from gptbot.llm.stream import ContentDelta, StreamFinished
+from gptbot.llm.stream import ContentDelta, StreamFinished, Work, Working
 from gptbot.llm.workspace import CODE_RULE, UPLOAD_PART, Workspace, safe_name, without_uploads
 from gptbot.log import get_logger
 
@@ -206,6 +206,14 @@ _CODE_ERRORS = (
     BetaBashCodeExecutionToolResultError,
     BetaTextEditorCodeExecutionToolResultError,
 )
+# What each server tool is to somebody waiting (core/progress.py).
+_WORK: dict[str, Work] = {
+    CODE_TOOL_NAME: "code",
+    "bash_code_execution": "code",
+    "text_editor_code_execution": "code",
+    SEARCH_TOOL_NAME: "search",
+    FETCH_TOOL_NAME: "read",
+}
 # For claude_code_ran: the file editor's own words, the only ones it may log, as
 # a shell command is under the same key. And how many results it names.
 _EDITOR_COMMANDS = ("view", "create", "str_replace", "insert")
@@ -869,6 +877,10 @@ class ClaudeClient:
             if not warming.due(kept, moment):
                 continue
             chat_id, model = key
+            if warming.day_turned(kept, moment):
+                log.info("cache_warm_skipped", chat_id=chat_id, reason="day turned")
+                self._warm.pop(key, None)
+                continue
             sent_at = now or dt.datetime.now(tz=dt.UTC)
             try:
                 response = await self._client.beta.messages.create(**kept.params)
@@ -1006,10 +1018,11 @@ class ClaudeClient:
         written: list[str] | None = None,
         withdraw: bool | frozenset[str] = False,
         container: str | None = None,
-    ) -> AsyncIterator[ContentDelta | StreamFinished]:
+    ) -> AsyncIterator[ContentDelta | Working | StreamFinished]:
         """Yield the answer as it arrives, then one StreamFinished.
 
-        Errors are raised, not yielded, as OpenRouterClient's are, so a failure
+        A Working as each server tool starts says what the silence is. Errors
+        are raised, not yielded, as OpenRouterClient's are, so a failure
         before the first fragment is a plain failed request the chain may
         retry elsewhere. Thinking deltas are dropped, never shown. A turn that
         pauses for a server tool is resumed in the same stream: the text so
@@ -1054,6 +1067,10 @@ class ClaudeClient:
                                 between = False
                                 continue
                             between = between or _ran_server_tool(event.content_block)
+                            if isinstance(event.content_block, BetaServerToolUseBlock):
+                                kind = _WORK.get(event.content_block.name)
+                                if kind is not None:
+                                    yield Working(kind)
                             continue
                         if not isinstance(event, BetaRawContentBlockDeltaEvent):
                             continue

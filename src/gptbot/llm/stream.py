@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from gptbot.llm.search import Citation, ToolCall, citations_from
 from gptbot.llm.workspace import Workspace
@@ -38,6 +38,18 @@ class ContentDelta:
     # one declined to finish, its last words already on screen and cut off
     # anywhere, mid-word included. See core/streaming.py `taken_over`.
     takes_over: bool = False
+
+
+# What a reply is doing while it writes nothing: running code in Claude's
+# sandbox, searching the web, or reading a page.
+Work = Literal["code", "search", "read"]
+
+
+@dataclass(frozen=True)
+class Working:
+    """A tool has started. Nothing of the answer, and not output: a retry is still safe."""
+
+    kind: Work
 
 
 @dataclass(frozen=True)

@@ -318,6 +318,7 @@ them removed the bot runs on a single free model and reads no images.
 | `REPLY_FOLD` | `false` | In a group, fold a long answer's tail into a quote collapsed until tapped. Turn on after a test send |
 | `RICH_MATH` | `false` | Send a reply that contains maths as a Telegram rich message, so formulas render |
 | `RICH_REPLIES` | `false` | Send a reply with a table, or too long for one message, as one rich message, and both `/compare` answers as one |
+| `PROGRESS_LINES` | `false` | Say what a slow streamed reply is doing ("Running code...") once it has been silent for about six seconds |
 | `LOG_LEVEL`, `LOG_JSON` | `INFO`, `false` | Logging |
 | `DATABASE_URL`, `HEALTH_PORT`, `TZ` | | Leave as shipped when running in Docker |
 
@@ -958,6 +959,12 @@ when it finishes: the first message becomes the whole answer and the rest are
 deleted. `/compare` sends both answers in one message, each under a heading
 naming its model. Any refusal falls back to the ordinary messages. Off by
 default, and either switch works without the other.
+
+With `PROGRESS_LINES=true`, a reply that goes quiet while Claude runs code,
+searches or reads a page says so ("Running code (step 2)...") after about six
+seconds, in a message the answer then replaces. The trade-off is the
+notification: it comes with that line, and the finished answer arrives without
+one. Off by default, when a slow reply shows "typing" alone.
 
 ### Buttons, times, previews and files
 

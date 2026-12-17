@@ -118,7 +118,7 @@ from gptbot.llm.search import (
     without_parts,
 )
 from gptbot.llm.spend import CreditWall, FundsWall
-from gptbot.llm.stream import ContentDelta, StreamFinished, TokenUsage, combined_usage
+from gptbot.llm.stream import ContentDelta, StreamFinished, TokenUsage, Working, combined_usage
 from gptbot.llm.workspace import without_uploads
 from gptbot.log import get_logger
 
@@ -1109,7 +1109,7 @@ class ModelChain:
 
     async def stream(
         self, messages: list[Message]
-    ) -> AsyncIterator[ContentDelta | ImageReady | StreamFinished]:
+    ) -> AsyncIterator[ContentDelta | Working | ImageReady | StreamFinished]:
         """The whole streamed turn: an answer, or searches or a picture and then an answer.
 
         When search or pictures are on, the first request offers the model
@@ -1130,7 +1130,7 @@ class ModelChain:
 
     async def _stream_turn(
         self, messages: list[Message], *, kept: _Kept | None = None
-    ) -> AsyncIterator[ContentDelta | ImageReady | StreamFinished]:
+    ) -> AsyncIterator[ContentDelta | Working | ImageReady | StreamFinished]:
         """As _complete_turn, streamed."""
         offered = self._offers_tools
         first: StreamFinished | None = None
@@ -1146,6 +1146,8 @@ class ModelChain:
         if first is None:
             return
 
+        if offered and self._wanted_kind(first.tool_calls) == SEARCH_TOOL_NAME:
+            yield Working("search")
         outcome = (
             await self._act_on(
                 first.tool_calls, messages, model=first.model, provider=first.provider
@@ -1165,7 +1167,7 @@ class ModelChain:
             yield ContentDelta("\n\n")
         prior = combined_usage(first.tokens, outcome.spent)
         rest = self._having_used(outcome.looked_up) if outcome.looked_up else None
-        following: AsyncIterator[ContentDelta | ImageReady | StreamFinished] = (
+        following: AsyncIterator[ContentDelta | Working | ImageReady | StreamFinished] = (
             rest._stream_turn(outcome.messages, kept=outcome.kept)
             if rest is not None and rest._offers_tools
             else self._stream_attempts(outcome.messages, offer_tools=False, kept=outcome.kept)
@@ -1191,7 +1193,7 @@ class ModelChain:
 
     async def _stream_attempts(
         self, messages: list[Message], *, offer_tools: bool, kept: _Kept | None = None
-    ) -> AsyncIterator[ContentDelta | StreamFinished]:
+    ) -> AsyncIterator[ContentDelta | Working | StreamFinished]:
         """The same policy as `complete`, with one hard extra constraint.
 
         Retrying is only safe before the first fragment reaches the user. Once
@@ -1288,7 +1290,7 @@ class ModelChain:
             first_text_ms: int | None = None
             try:
                 async for raw in self._open_stream(models, messages, budget, tools, kept):
-                    event: ContentDelta | StreamFinished = raw
+                    event: ContentDelta | Working | StreamFinished = raw
                     if holding and isinstance(event, ContentDelta):
                         if event.takes_over:
                             # Nothing held reached the chat, so the model that
@@ -1668,7 +1670,7 @@ class ModelChain:
         budget: int,
         tools: list[dict[str, Any]] | None,
         kept: _Kept | None = None,
-    ) -> AsyncIterator[ContentDelta | StreamFinished]:
+    ) -> AsyncIterator[ContentDelta | Working | StreamFinished]:
         """One streamed request, reporting what it was billed if it gave no answer."""
         try:
             async for event in self._open_once(models, messages, budget, tools, kept):
@@ -1684,7 +1686,7 @@ class ModelChain:
         budget: int,
         tools: list[dict[str, Any]] | None,
         kept: _Kept | None = None,
-    ) -> AsyncIterator[ContentDelta | StreamFinished]:
+    ) -> AsyncIterator[ContentDelta | Working | StreamFinished]:
         """One streamed request, through whichever API the attempt's models belong to."""
         withdraw = self._withdrawn(kept, models, tools)
         if kept is not None and withdraw is not False:
@@ -1941,6 +1943,14 @@ class ModelChain:
             offered.add(REMINDER_TOOL_NAME)
         return offered - self._used
 
+    def _wanted_kind(self, calls: Sequence[ToolCall]) -> str | None:
+        """Which function this turn acts on, None for none (see _wanted_calls)."""
+        offered = self._offered_names()
+        names = [call.name for call in calls if call.name in offered]
+        if REMINDER_TOOL_NAME in names:
+            return REMINDER_TOOL_NAME
+        return names[0] if names else None
+
     def _wanted_calls(self, calls: Sequence[ToolCall]) -> list[ToolCall]:
         """The calls this turn acts on: one function, whichever the model called first.
 
@@ -1954,11 +1964,9 @@ class ModelChain:
         """
         offered = self._offered_names()
         wanted = [call for call in calls if call.name in offered]
-        if not wanted:
+        kind = self._wanted_kind(calls)
+        if kind is None:
             return []
-        kind = wanted[0].name
-        if any(call.name == REMINDER_TOOL_NAME for call in wanted):
-            kind = REMINDER_TOOL_NAME
         kept = (
             [call for call in wanted if call.name == kind]
             if kind in (SEARCH_TOOL_NAME, REMINDER_TOOL_NAME)

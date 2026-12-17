@@ -3708,6 +3708,12 @@ the cache and so renews it for an hour.
 - A ping with no cache to read is billed as a full write (probed: 4,011 tokens
   for $0.032), so none is sent past 58 minutes, and one that read nothing or
   wrote anything is that chat's last until its next reply.
+- None is sent once the date has changed in the search tool's own timezone. The
+  tool carries that date ahead of everything else, so the cache from before
+  midnight cannot be read (probed 2026-12-17 with invented chats: two searching
+  from a zone whose day had just turned read nothing and wrote everything, and
+  one from a zone whose day had not read all of it). A chat's first reply after
+  that midnight pays for a cold cache whatever the pings did.
 - Replayed over about seven weeks of one group's replies, two pings after each reply saved
   most. One saved about a quarter less, and each past two cost more than it
   kept, because few gaps run past three hours. The saving is modest either way:
@@ -3806,6 +3812,37 @@ finish. Neither is seen live yet.
 
 Acceptance: `TestClaudesOwnBudget` in `test_claude_chain.py`; `TestBigFiles`,
 `TestAFileThatDoesNotArrive` and `TestWhatRanIsLogged` in `test_code_files.py`.
+
+### 5.34 Phase 47: saying what a slow reply is doing
+
+`PROGRESS_LINES`, off by default (`core/progress.py`, `Working` in
+`llm/stream.py`, `StreamRenderer.show_status`, `core/reply.py::reply_status`).
+
+Of 129 Claude replies in the saved logs, half showed their first words within
+4.7 seconds and three quarters within 7.4, but 12 took over 15 and 5 over 30,
+with only "typing" to show for it. A reply that runs code can go minutes.
+
+- `ClaudeClient.stream` yields `Working` as each server tool starts, and the
+  chain yields one before a search the bot runs itself. It is not output, so
+  the rule about retrying before the first fragment is unchanged.
+- `with_pauses` reads the stream in one task and reports a silence of 6
+  seconds. Only then, and only with a tool known to be running, is a line shown.
+  A change of step shows at once after that, at most one line in 3 seconds.
+- The answer takes the line's message over with an edit. Typing goes on beside
+  the line until it does. A line under text already shown goes with the next
+  edit, the last included.
+- A message no answer took over is deleted before the picture, file or apology
+  that replaces it. That one is then the chat's second message, which slow mode
+  makes wait, so no line is sent where the wait would be refused.
+- Off, nothing sent or edited differs.
+
+Known costs: the notification comes with the line and not with the answer. A
+line whose send timed out but landed is left behind, as its ID is not known.
+Buffered replies (`STREAM_REPLIES` off) show none.
+
+Acceptance: `tests/unit/test_progress.py`. Checked live on 2026-12-17 with one
+reply that ran code four times: a line at 11 seconds, one under the text, and
+nothing left of either.
 
 ## 6. Risks
 

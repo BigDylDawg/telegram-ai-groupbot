@@ -124,6 +124,33 @@ class TestThePing:
         assert len(first) == (0 if answer is None else 1)
         assert second == []
 
+    @pytest.mark.parametrize(
+        ("zone", "sent"),
+        [
+            ("Asia/Tokyo", False),
+            ("America/Chicago", True),
+            (None, True),
+            # Never raises: the job would lose every other chat's ping.
+            ("Nowhere/Town", True),
+        ],
+    )
+    async def test_none_once_the_search_tools_date_has_changed(
+        self, zone: str | None, sent: bool
+    ) -> None:
+        """The tool carries its place's date, so past that midnight nothing cached is readable."""
+        server = Server(message([text("a")]), pinged())
+        location = {"city": "Town", "timezone": zone} if zone else None
+        client = client_for(server, warm_pings=2, cache_ttl="1h", search_location=location)
+        await replied(client)
+        (kept,) = client._warm.values()  # noqa: SLF001
+        kept.used_at = dt.datetime(2026, 1, 5, 14, 30, tzinfo=dt.UTC)  # 23:30 in Tokyo.
+
+        pings = await client.keep_warm(kept.used_at + PING_AFTER + dt.timedelta(minutes=1))
+
+        assert len(pings) == sent
+        assert len(server.requests) == 1 + sent
+        assert bool(client._warm) is sent  # noqa: SLF001
+
 
 class TestWhatIsKept:
     @pytest.mark.parametrize(

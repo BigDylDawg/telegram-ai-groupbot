@@ -15,6 +15,7 @@ import asyncio
 import re
 import time
 from collections.abc import Awaitable, Callable
+from html import escape
 
 from telegram.error import BadRequest, NetworkError, RetryAfter, TelegramError
 
@@ -118,10 +119,47 @@ class StreamRenderer:
         # Every message the stream sent, in order (Phase 40f): a long answer
         # becomes one rich message by editing the first and deleting the rest.
         self._message_ids: list[int] = []
+        # Phase 47. The message holding a progress line and no answer yet, which
+        # the first text takes over.
+        self._status_id: int | None = None
 
     @property
     def started(self) -> bool:
+        """Whether any of the answer is on screen. A progress line is not."""
         return self._message_id is not None
+
+    async def show_status(self, line: str, send: Callable[[str], Awaitable[int | None]]) -> bool:
+        """Put `line` on screen until the next text: under it, or in a message of its own.
+
+        `send` posts the message, None where it could not. Never raises and
+        never retries: a line about waiting is not worth making anyone wait.
+        True if it is on screen.
+        """
+        shown = f"<i>{escape(line)}</i>"
+        target = self._message_id or self._status_id
+        if target is None:
+            self._status_id = await send(shown)
+            return self._status_id is not None
+        if self._message_id is not None:
+            shown = f"{self._render(self._current)}\n\n{shown}"
+            if len(shown) > self._limit:
+                return False
+        try:
+            await self._edit(target, shown, True)
+        except TelegramError as exc:
+            log.debug("status_edit_failed", error=str(exc)[:200])
+            return False
+        if self._message_id is not None:
+            # What is on screen is no longer the text alone, so the last edit
+            # goes out even when nothing follows the line.
+            self._rendered = ""
+            self._last_edit_at = self._now()
+        return True
+
+    def drop_status(self) -> int | None:
+        """The progress message no answer took over, now the caller's to delete."""
+        dropped, self._status_id = self._status_id, None
+        return dropped
 
     @property
     def message_id(self) -> int | None:
@@ -223,7 +261,9 @@ class StreamRenderer:
         if self._message_id is None:
             # Nothing is on screen yet, so this one has to land: dropping it
             # would leave the user with silence and no reply at all.
-            self._message_id = await self._send_message(rendered, text)
+            self._message_id = await self._take_over_status(rendered, text)
+            if self._message_id is None:
+                self._message_id = await self._send_message(rendered, text)
             self._message_ids.append(self._message_id)
             self.messages += 1
         elif await self._edit_message(self._message_id, rendered, text, tolerate=not final):
@@ -239,6 +279,21 @@ class StreamRenderer:
 
         self._rendered = text
         self._last_edit_at = self._now()
+
+    async def _take_over_status(self, rendered: str, source: str) -> int | None:
+        """The progress message, turned into the answer's first. None without one, or if refused."""
+        status = self._status_id
+        if status is None:
+            return None
+        try:
+            await self._edit_message(status, rendered, source, tolerate=False)
+        except BadRequest as exc:
+            # Deleted by somebody, most likely: the answer is sent instead, and
+            # the message is left for drop_status in case it is still there.
+            log.info("status_gone", error=str(exc)[:200])
+            return None
+        self._status_id = None
+        return status
 
     async def _send_message(self, rendered: str, source: str) -> int:
         message_id = 0

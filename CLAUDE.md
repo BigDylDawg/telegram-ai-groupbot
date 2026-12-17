@@ -609,6 +609,19 @@ If a change makes one of these tests fail, the change is wrong.
   so the chat went quiet for most of a slow turn. The exception is a chime
   check, which would show "typing" and then, usually, say nothing: the
   indicator starts once the check says speak.
+- **A slow streamed reply can say what it is doing** (Phase 47,
+  PROJECT_PLAN.md 5.34, `PROGRESS_LINES`, off by default, `core/progress.py`).
+  After `QUIET_SECONDS` of silence with a tool running, "Running code...",
+  "Searching the web..." or "Reading the page..." goes out as a message the
+  answer then takes over by an edit, or under the text already shown. One
+  message either way, so slow mode is not met. `Working` names the tool and is
+  not output: `renderer.started` stays False, so a failure after one still
+  retries, falls back and stores nothing. A line no text took over (a failure,
+  a picture, a reply that is only a file) is deleted, and what replaces it is a
+  second message, so none is shown where slow mode is past `MAX_FLOOD_WAIT`.
+  It names a kind of work, never a query, a link or the model's thinking, and is
+  never stored. Streams only. The cost: the phone's notification is for the
+  line, and the finished answer arrives without one.
 - In groups, respond only to an @mention or a reply to the bot, or, in a group
   that turned on `/chime`, after a lull, within the cooldown and the daily caps.
   Never to every message. This filter is the bot being polite about messages it *can* see: it
@@ -766,7 +779,13 @@ If a change makes one of these tests fail, the change is wrong.
   last reply's request goes again with `max_tokens: 0`, the one request below the
   600 floor, as it asks for no answer. It must read and never write: a ping with
   no cache left is billed as the whole write, so none goes past 58 minutes and
-  one that read nothing is the last. What is kept is conversation, in memory:
+  one that read nothing is the last. **The search tool carries the date** of the
+  zone in its `user_location`, at the front of the prefix, so at that zone's
+  midnight every chat's cache is gone and its next Claude reply writes it again
+  (probed 2026-12-17: two zones, pinged either side of one's midnight). No ping
+  goes out across it (`warming.day_turned`, logged `cache_warm_skipped`). Read
+  that before calling a first reply of the day an unexplained miss. With no zone
+  set, or no search tool, it is not measured. What is kept is conversation, in memory:
   anything that clears a chat's history calls `ClaudeClient.forget_chat`. Two
   pings saved most, replayed over real gaps between replies. A `usage` row of kind
   `cache_warm`, never a reply.

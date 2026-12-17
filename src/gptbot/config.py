@@ -285,6 +285,10 @@ class Settings(BaseSettings):
     # message, goes out as one rich message, and /compare sends both answers
     # in one. Independent of RICH_MATH. Off by default until a test send.
     rich_replies: bool = False
+    # Say what a slow streamed reply is doing (running code, searching, reading
+    # a page) once it has been silent for a few seconds (Phase 47). Off, the
+    # chat shows "typing" alone, as before.
+    progress_lines: bool = False
     database_url: str = "sqlite+aiosqlite:///data/gptbot.db"
     log_level: str = "INFO"
     log_json: bool = False
