@@ -708,6 +708,16 @@ If a change makes one of these tests fail, the change is wrong.
   `CLAUDE_MAX_TOKENS_CEILING` of room with it; `high` was barely more than
   medium on Opus 5.5. Open to anyone allowlisted. Claude entries only; never a
   chime or `/compare`. Logged `think_hard`, never the text.
+- **A source sits beside its claim on a streamed Claude reply** (Phase 50,
+  PROJECT_PLAN.md 5.37, `SOURCES_BESIDE`, off by default, `core/beside.py`).
+  `ContentDelta.sources` names the pages a fragment was drawn from, and
+  `SourceLinks` writes the link. The links are in what is shown (a rich upgrade
+  and a fold included) and cut out by position (`without_links`) before the
+  answer is returned, so they are never stored, or the model would learn to
+  write them. It leans on citations arriving before the passage's words; if that
+  changes, the sources go back to the footer, and `links_beside` in
+  `stream_rendered` reads 0. Anything that rewrites `answer` mid-stream must
+  trim `links` with it, as the takeover does.
 - **Claude says where, the bot draws** (Phase 49, PROJECT_PLAN.md 5.36,
   `MARK_PHOTOS`, off by default, `llm/markup.py`, `core/markup.py`).
   `mark_photo` is offered to Claude entries only, after every other function and

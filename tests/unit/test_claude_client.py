@@ -103,13 +103,7 @@ def events_for(final: dict[str, Any]) -> list[dict[str, Any]]:
             events.append(
                 {"type": "content_block_start", "index": index, "content_block": text("")}
             )
-            events.append(
-                {
-                    "type": "content_block_delta",
-                    "index": index,
-                    "delta": {"type": "text_delta", "text": block["text"]},
-                }
-            )
+            # Citations first, as the live API sends them (2026-12-17).
             events.extend(
                 {
                     "type": "content_block_delta",
@@ -117,6 +111,13 @@ def events_for(final: dict[str, Any]) -> list[dict[str, Any]]:
                     "delta": {"type": "citations_delta", "citation": citation},
                 }
                 for citation in block.get("citations") or []
+            )
+            events.append(
+                {
+                    "type": "content_block_delta",
+                    "index": index,
+                    "delta": {"type": "text_delta", "text": block["text"]},
+                }
             )
         elif kind == "thinking":
             events.append(
@@ -968,6 +969,35 @@ class TestStream:
         finished = events[-1]
         assert isinstance(finished, StreamFinished)
         assert finished.tokens is not None and finished.tokens.web_searches == 1
+
+    async def test_streamed_words_name_the_page_they_came_from(self) -> None:
+        """One block to a passage, its page before its words (core/beside.py)."""
+        cited = {
+            "type": "text",
+            "text": "It won",
+            "citations": [
+                {
+                    "type": "web_search_result_location",
+                    "url": "https://news.example/a",
+                    "title": "News",
+                    "encrypted_index": "x",
+                    "cited_text": "It won",
+                }
+            ],
+        }
+        server = Server(message([text("Well, "), cited, text(".")]))
+
+        events = await collect(
+            client_for(server).stream(
+                HEAD, MESSAGES, max_tokens=2000, effort="low", tools=[SEARCH_TOOL]
+            )
+        )
+
+        assert [
+            (e.text, [page.url for page in e.sources])
+            for e in events
+            if isinstance(e, ContentDelta)
+        ] == [("Well, ", []), ("It won", ["https://news.example/a"]), (".", [])]
 
     async def test_a_streamed_failed_fetch_is_logged(self, log: RecordingLog) -> None:
         server = Server(

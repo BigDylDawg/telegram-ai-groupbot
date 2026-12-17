@@ -1350,7 +1350,7 @@ class ModelChain:
                         if might_be_textual_search("".join(held)):
                             continue
                         holding = False
-                        event = ContentDelta("".join(held))
+                        event = replace(event, text="".join(held), takes_over=False)
                         held = []
                     if isinstance(event, StreamFinished) and held:
                         call = self._textual_call(

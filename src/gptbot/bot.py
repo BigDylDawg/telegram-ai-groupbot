@@ -454,6 +454,7 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
     application.bot_data[chat.PROGRESS_KEY] = settings.progress_lines
     application.bot_data[chat.THINK_HARD_KEY] = settings.llm_think_hard_effort
     application.bot_data[chat.MARKS_KEY] = settings.mark_photos
+    application.bot_data[chat.BESIDE_KEY] = settings.sources_beside
     application.bot_data[chat.VISION_KEY] = settings.vision_chain
     application.bot_data[chat.BUDGET_USD_KEY] = settings.llm_monthly_budget_usd
     application.bot_data[chat.OWNER_KEY] = settings.owner_user_id

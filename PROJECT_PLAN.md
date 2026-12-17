@@ -3906,6 +3906,25 @@ The scenes were invented; two stock photos were checked by eye.
 
 Acceptance: `tests/unit/test_markup.py`, `probe.py::check_marks`.
 
+### 5.37 Phase 50: sources beside claims
+
+`SOURCES_BESIDE`, off by default (`core/beside.py`, `ContentDelta.sources`).
+
+- Claude sends each cited passage as a text block of its own, with the page
+  before its words (3 of 3 searched replies on Opus 5.5, 2026-12-17, since search
+  is called directly). So the link can be placed while the reply streams.
+- The link goes after the passage and before its closing punctuation. Passages
+  in a row from the same page share one, unless a line ends between them, which
+  needs at most about 160 characters held back. Two pages at most per passage.
+- A page linked beside a claim leaves the footer. One cited inside code, or one
+  whose citation names no URL (a fetched page), stays there.
+- The links are the bot's: built only from the search tool's results, and taken
+  out of the answer before it is stored or counted.
+- Streamed replies only. A buffered reply and any OpenRouter reply keep the
+  footer.
+
+Acceptance: `tests/unit/test_beside.py`.
+
 ## 6. Risks
 
 | Risk | Handling |

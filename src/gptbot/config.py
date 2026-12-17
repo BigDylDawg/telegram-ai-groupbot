@@ -297,6 +297,9 @@ class Settings(BaseSettings):
     # Let Claude circle, box, label or point at things in a photo somebody sends
     # or replies to (Phase 49). Drawn here, so it costs no more than the reply.
     mark_photos: bool = False
+    # Put each source of a searched Claude reply beside the claim it supports,
+    # instead of in a list under the reply (Phase 50).
+    sources_beside: bool = False
     database_url: str = "sqlite+aiosqlite:///data/gptbot.db"
     log_level: str = "INFO"
     log_json: bool = False

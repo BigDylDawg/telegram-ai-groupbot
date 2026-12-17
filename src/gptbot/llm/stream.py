@@ -38,6 +38,8 @@ class ContentDelta:
     # one declined to finish, its last words already on screen and cut off
     # anywhere, mid-word included. See core/streaming.py `taken_over`.
     takes_over: bool = False
+    # The pages this text was drawn from, where the model said. Claude's only.
+    sources: tuple[Citation, ...] = ()
 
 
 # What a reply is doing while it writes nothing: running code in Claude's

@@ -320,6 +320,7 @@ them removed the bot runs on a single free model and reads no images.
 | `RICH_MATH` | `false` | Send a reply that contains maths as a Telegram rich message, so formulas render |
 | `RICH_REPLIES` | `false` | Send a reply with a table, or too long for one message, as one rich message, and both `/compare` answers as one |
 | `MARK_PHOTOS` | `false` | Let Claude circle, box, label or point at things in a photo somebody sends or replies to, and send it back marked |
+| `SOURCES_BESIDE` | `false` | Link each source of a searched Claude reply after the claim it supports, instead of listing them underneath |
 | `PROGRESS_LINES` | `false` | Say what a slow streamed reply is doing ("Running code...") once it has been silent for about six seconds |
 | `LOG_LEVEL`, `LOG_JSON` | `INFO`, `false` | Logging |
 | `DATABASE_URL`, `HEALTH_PORT`, `TZ` | | Leave as shipped when running in Docker |
@@ -967,6 +968,15 @@ searches or reads a page says so ("Running code (step 2)...") after about six
 seconds, in a message the answer then replaces. The trade-off is the
 notification: it comes with that line, and the finished answer arrives without
 one. Off by default, when a slow reply shows "typing" alone.
+
+### Sources beside claims
+
+With `SOURCES_BESIDE=true`, a searched reply from Claude carries each source as
+a small link after the claim it supports, "(news.example)", and the list
+underneath keeps only pages not already linked. It applies to streamed replies
+(`STREAM_REPLIES=true`); OpenRouter's models do not say which page a sentence
+came from, so their replies keep the list. The links are shown, not stored in
+the conversation.
 
 ### Marking up a photo
 

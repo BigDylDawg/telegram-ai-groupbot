@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import html
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import Protocol
 from urllib.parse import urlparse
 
@@ -70,15 +70,16 @@ def source_label(source: Source) -> str:
     return re.sub(r"[\[\]()]", "", label) or "source"
 
 
-def sources_footer(sources: Iterable[Source]) -> str:
+def sources_footer(sources: Iterable[Source], beside: Collection[str] = ()) -> str:
     """The sources line under a searched answer, in source-markdown form.
 
     Like model_tag it is appended before the split and converted with the
     rest, and like model_tag it is never stored: it is the bot's annotation,
     not something the model said. One link per distinct label, in the order
-    the citations arrived.
+    the citations arrived. `beside` are the URLs already linked in the answer
+    (core/beside.py), which are not listed again.
     """
-    links = _footer_links(sources)
+    links = {label: url for label, url in footer_links(sources).items() if url not in beside}
     if not links:
         return ""
     return "\n\nSources: " + ", ".join(f"[{label}]({url})" for label, url in links.items())
@@ -94,7 +95,7 @@ def main_source(sources: Iterable[Source]) -> str | None:
     previewed, and falling to the second link would preview a page that is
     not the main one.
     """
-    links = _footer_links(sources)
+    links = footer_links(sources)
     if not links:
         return None
     url = next(iter(links.values()))
@@ -109,7 +110,7 @@ def main_source(sources: Iterable[Source]) -> str | None:
     return url
 
 
-def _footer_links(sources: Iterable[Source]) -> dict[str, str]:
+def footer_links(sources: Iterable[Source]) -> dict[str, str]:
     """The footer's links, label to URL, in the order they are shown."""
     links: dict[str, str] = {}
     for source in sources:
@@ -118,8 +119,9 @@ def _footer_links(sources: Iterable[Source]) -> dict[str, str]:
         label = source_label(source)
         if label in links:
             continue
-        # A literal parenthesis would end the markdown link early.
-        links[label] = source.url.replace("(", "%28").replace(")", "%29")
+        # A literal parenthesis would end the markdown link early, and a dollar
+        # sign could open a formula (chat/maths.py).
+        links[label] = source.url.replace("(", "%28").replace(")", "%29").replace("$", "%24")
         if len(links) == MAX_SOURCES:
             break
     return links

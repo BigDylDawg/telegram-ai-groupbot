@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.8
+
+- When I look something up, each source is now a small link right after the thing it backs up, instead of a list at the bottom.
+
 ## 2026.12.17.7
 
 - Send a photo, or reply to one, and ask me to circle, box, label or point at something in it. I send it back marked.

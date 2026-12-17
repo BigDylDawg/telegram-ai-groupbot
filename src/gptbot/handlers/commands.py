@@ -133,7 +133,7 @@ them, longer than the {days} days conversation is kept, and /reset does not
 touch them. /forgetme deletes the ones of you.
 
 Questions about current events, prices or anything recent can be looked up on
-the web, and a searched reply lists its sources underneath. /search off stops
+the web, and a searched reply names its sources. /search off stops
 that in this chat.
 {pictures}{marks}{files}{harder}
 Replies come from a chain of models on OpenRouter. When the pool is busy a
@@ -1620,7 +1620,7 @@ def render_search(enabled: bool, wall: Wall) -> str:
             "<b>Web search: on</b>",
             "",
             "The model looks things up when a question needs it, and a searched "
-            "reply lists its sources underneath. A search adds a little to what "
+            "reply names its sources. A search adds a little to what "
             "the reply costs.",
         ]
         if wall.reached:

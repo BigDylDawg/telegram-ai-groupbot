@@ -12,7 +12,7 @@ import asyncio
 import datetime as dt
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from functools import partial
@@ -50,6 +50,7 @@ from gptbot.core.attachments import (
     classify,
     extract,
 )
+from gptbot.core.beside import SourceLinks, without_links
 from gptbot.core.formatting import main_source, model_tag, sources_footer, split_for_render
 from gptbot.core.identity import RoleCache
 from gptbot.core.markdown import fold_html, to_html
@@ -140,6 +141,8 @@ PROGRESS_KEY = "progress_lines"
 THINK_HARD_KEY = "think_hard_effort"
 # Whether Claude may mark up a photo somebody sent (Phase 49, MARK_PHOTOS).
 MARKS_KEY = "mark_photos"
+# Whether a streamed Claude reply links each source beside its claim (Phase 50).
+BESIDE_KEY = "sources_beside"
 VISION_KEY = "vision_models"
 CATALOGUE_KEY = "catalogue"
 FLEX_KEY = "flex_routes"
@@ -2402,6 +2405,7 @@ async def _generate(
                 replies=_rich_replies(bot_data),
                 progress=bool(bot_data.get(PROGRESS_KEY, False)),
                 hard=hard,
+                beside=bool(bot_data.get(BESIDE_KEY, False)),
             )
         else:
             completion = await chain.complete(payload)
@@ -3415,6 +3419,7 @@ async def _stream_reply(
     replies: bool = False,
     progress: bool = False,
     hard: bool = False,
+    beside: bool = False,
 ) -> tuple[
     str,
     str | None,
@@ -3450,8 +3455,14 @@ async def _stream_reply(
     With `progress` (Phase 47), a stream silent for a few seconds while a tool
     runs says which, until text arrives. A line no text took over is deleted,
     however the turn ends.
+
+    With `beside` (Phase 50), each source goes after the claim it supports and
+    the footer keeps only what is left. Those links are shown, never returned.
     """
     answer = ""
+    linker = SourceLinks() if beside else None
+    # Where in `answer` the bot's own links are.
+    links: list[tuple[int, int]] = []
     served_by: str | None = None
     tokens: TokenUsage | None = None
     citations: tuple[Citation, ...] = ()
@@ -3497,6 +3508,24 @@ async def _stream_reply(
         # No tool to name, and the longest silence of all.
         work.started("think")
 
+    async def show(pieces: Sequence[tuple[str, bool]]) -> None:
+        nonlocal answer
+        for text, is_link in pieces:
+            if not text:
+                continue
+            if is_link:
+                links.append((len(answer), len(answer) + len(text)))
+            answer += text
+            await renderer.feed(text)
+
+    async def show_rest() -> None:
+        """What the filters still hold, before anything of the bot's follows it."""
+        rest = marks.flush()
+        if linker is None:
+            await show([(rest, False)])
+        else:
+            await show([*linker.feed(rest), *linker.flush()])
+
     async def show_work() -> None:
         # The typing indicator goes on beside a line of its own: nothing of the
         # answer is there yet.
@@ -3521,20 +3550,23 @@ async def _stream_reply(
                 if event.takes_over:
                     # Another model has the reply from here: end the first
                     # one's part cleanly before its words follow.
-                    rest = marks.flush()
-                    answer += rest
-                    if rest:
-                        await renderer.feed(rest)
+                    await show_rest()
                     surplus, gap = taken_over(answer, event.text)
                     answer = answer[: len(answer) - renderer.take_back(surplus)]
+                    links = [
+                        (start, min(end, len(answer)))
+                        for start, end in links
+                        if start < len(answer)
+                    ]
                     event = ContentDelta(gap + event.text)
                 shown = marks.feed(event.text)
-                answer += shown
                 if shown:
                     # As `send` does, for an answer that takes over a progress
                     # message and so is never sent.
                     await typing.stop()
-                    await renderer.feed(shown)
+                    await show(
+                        [(shown, False)] if linker is None else linker.feed(shown, event.sources)
+                    )
             elif isinstance(event, ImageReady):
                 work.answered()
                 await _drop_status(message, renderer)
@@ -3557,10 +3589,10 @@ async def _stream_reply(
         log.warning(
             "stream_truncated", chat_id=message.chat_id, chars=len(answer), error=str(exc)[:200]
         )
-        rest = marks.flush()
-        answer += rest + TRUNCATED
+        await show_rest()
+        answer += TRUNCATED
         truncated = True
-        await renderer.feed(rest + TRUNCATED)
+        await renderer.feed(TRUNCATED)
     finally:
         if paced is not None:
             await paced.aclose()
@@ -3568,10 +3600,7 @@ async def _stream_reply(
         # that is only a file.
         await _drop_status(message, renderer)
     if not truncated:
-        rest = marks.flush()
-        answer += rest
-        if rest:
-            await renderer.feed(rest)
+        await show_rest()
         if finish_reason == "length" and answer:
             log.info("reply_ran_out", chat_id=message.chat_id, chars=len(answer), streamed=True)
             truncated = True
@@ -3583,7 +3612,8 @@ async def _stream_reply(
     # Fed rather than added to `answer`, which is what gets stored.
     # Nothing at all for a reply that is only a file: a message holding the
     # tag alone would be noise, and the tag rides the file instead.
-    footer = sources_footer(citations) + receipts.footer() if answer else ""
+    linked = linker.shown if linker is not None else set()
+    footer = sources_footer(citations, linked) + receipts.footer() if answer else ""
     tag = model_tag(served_by) if served_by and answer else ""
     upgraded = (
         None if truncated else _rich_markdown(answer, footer, tag, maths_on=rich, replies=replies)
@@ -3603,7 +3633,9 @@ async def _stream_reply(
         messages=renderer.messages,
         edits=renderer.edits,
         dropped_edits=renderer.dropped_edits,
+        links_beside=len(links),
     )
+    answer = without_links(answer, links)
     return answer, served_by, tokens, citations, provider, files, workspace, finish_reason
 
 

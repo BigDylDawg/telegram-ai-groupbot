@@ -50,6 +50,7 @@ from anthropic.types.beta import (
     BetaBashCodeExecutionToolResultError,
     BetaCitationCharLocation,
     BetaCitationPageLocation,
+    BetaCitationsDelta,
     BetaCodeExecutionToolResultBlock,
     BetaCodeExecutionToolResultError,
     BetaFallbackBlock,
@@ -1064,12 +1065,16 @@ class ClaudeClient:
         # The opening of another model's part, held until it has a letter or a
         # digit to judge it by: None when none has taken over.
         opening: str | None = None
+        # The pages the text block being written cites. They arrive before its
+        # words (probed 2026-12-17), one block to a passage.
+        citing: list[Citation] = []
         for _ in range(MAX_CONTINUATIONS + 1):
             try:
                 async with self._client.beta.messages.stream(**params) as events:
                     async for event in events:
                         if isinstance(event, BetaRawContentBlockStartEvent):
                             _note_written(written, _block_files(event.content_block))
+                            citing = []
                             if isinstance(event.content_block, BetaFallbackBlock):
                                 _log_takeover(event.content_block, shown=shown)
                                 opening = "" if shown else None
@@ -1082,6 +1087,12 @@ class ClaudeClient:
                                     yield Working(kind)
                             continue
                         if not isinstance(event, BetaRawContentBlockDeltaEvent):
+                            continue
+                        if isinstance(event.delta, BetaCitationsDelta):
+                            cited = event.delta.citation
+                            _add_citation(
+                                citing, getattr(cited, "url", None), getattr(cited, "title", None)
+                            )
                             continue
                         if not isinstance(event.delta, BetaTextDelta):
                             continue
@@ -1103,7 +1114,7 @@ class ClaudeClient:
                         between = False
                         shown = True
                         tail = text
-                        yield ContentDelta(text)
+                        yield ContentDelta(text, sources=tuple(dict.fromkeys(citing)))
                     final = await events.get_final_message()
                     if opening:
                         yield ContentDelta(opening, takes_over=True)
