@@ -156,9 +156,11 @@ HISTORY_TOOL_WHOLE: dict[str, Any] = {
             "a month or a year, or asks for a number: who says a word most, how often, who "
             "talks most, the longest someone went quiet. The results come with exact counts by "
             "person and by year, so take numbers from there and never from earlier replies or "
-            "your own reading. To count a word or a phrase, search for just that. For a look "
-            "back, leave query empty and give the dates. For all time, set from_date to "
-            "2010-01-01. Returns messages with their dates."
+            "your own reading. They also give the first and last time of all, so for when someone "
+            "or something first came up, search once with no dates. Give dates only when "
+            "someone names a time. To count a word or a phrase, search for just that. For a look "
+            "back, leave query empty and give the dates. For everything everyone wrote, set "
+            "from_date to 2010-01-01. Returns messages with their dates."
         )
     },
 }

@@ -86,11 +86,13 @@ class Matches:
 
 @dataclass(frozen=True)
 class Tally:
-    """How many messages hold something, by person and by year."""
+    """How many messages hold something, by person and by year, and when it began and ended."""
 
     total: int
     people: tuple[tuple[int, int], ...] = ()
     years: tuple[tuple[str, int], ...] = ()
+    first: dt.datetime | None = None
+    last: dt.datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -385,7 +387,8 @@ async def tally(
     rows = (
         await session.execute(
             text(
-                "SELECT a.user_id, substr(a.sent_at, 1, 4) AS year, count(*) "  # noqa: S608
+                "SELECT a.user_id, substr(a.sent_at, 1, 4) AS year, count(*), "  # noqa: S608
+                "min(a.sent_at), max(a.sent_at) "
                 f"FROM {source} WHERE {where} GROUP BY a.user_id, year"
             ),
             values,
@@ -394,15 +397,46 @@ async def tally(
     out = await _opted_out(session, chat_id)
     people: Counter[int] = Counter()
     years: Counter[str] = Counter()
-    for user, year, count in rows:
+    ends: list[str] = []
+    for user, year, count, earliest, latest in rows:
         if user not in out:
             people[int(user)] += int(count)
             years[str(year)] += int(count)
+            ends += [str(earliest), str(latest)]
     return Tally(
         total=sum(people.values()),
         people=tuple(people.most_common()),
         years=tuple(sorted(years.items())),
+        first=dt.datetime.fromisoformat(min(ends)).replace(tzinfo=dt.UTC) if ends else None,
+        last=dt.datetime.fromisoformat(max(ends)).replace(tzinfo=dt.UTC) if ends else None,
     )
+
+
+async def first_of(
+    session: AsyncSession,
+    chat_id: int,
+    expression: str | None,
+    *,
+    before: dt.datetime,
+    users: Sequence[int] = (),
+) -> Passage | None:
+    """The earliest message of all that matches, or that these people wrote, and what followed."""
+    where, values = _bounds(chat_id, users, None, None, before)
+    source = "archive AS a"
+    if expression is not None:
+        source = "archive_fts CROSS JOIN archive AS a ON a.id = archive_fts.rowid"
+        where = f"archive_fts MATCH :expression AND {where}"
+        values["expression"] = expression
+    out = await _opted_out(session, chat_id)
+    if out:
+        where += f" AND a.user_id NOT IN ({', '.join(str(int(user)) for user in out)})"
+    query = f"SELECT a.id FROM {source} WHERE {where} ORDER BY a.sent_at, a.id LIMIT 1"  # noqa: S608
+    found = await session.scalar(text(query), values)
+    hit = await session.get(ArchivedMessage, found) if found is not None else None
+    if hit is None:
+        return None
+    rows = [row for row in await _around(session, hit, before) if row.user_id not in out]
+    return Passage(rows=tuple(rows), match=hit)
 
 
 async def silences(

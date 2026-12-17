@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.13
+
+- In a group with its whole history turned on, ask when someone first showed up or when something was first mentioned, and I find it in one go instead of guessing a year at a time.
+
 ## 2026.12.17.12
 
 - In a group with its whole history turned on, I can count now. Ask who says a word the most, who talks the most, or the longest someone went quiet, and the numbers are exact.

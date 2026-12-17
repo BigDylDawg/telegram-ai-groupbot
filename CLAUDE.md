@@ -1322,7 +1322,11 @@ If a change makes one of these tests fail, the change is wrong.
   that had not reached back, and asked for the export to be posted again. **Numbers
   are counted in code and ride every find** (`counts` in `handlers/archive.py`):
   each word and the phrase by person and year, a person's or a period's total, and
-  the longest silences. Never let the model count from what it read. Only a Claude
+  the longest silences. Never let the model count from what it read. **Dates
+  narrow what is read, never what is known:** a search with dates also gives the
+  counts over all time and the first of all (`first_of`), since the model guesses
+  at a year, has one search a turn, and told someone year by year that they had
+  never written. Only a Claude
   entry that can search an archive is offered `HISTORY_TOOL_WHOLE`, whose
   description says so; everyone else's `HISTORY_TOOL` keeps its bytes. With dates
   and no words, `moments` shares what is read over twelve parts of the time and the

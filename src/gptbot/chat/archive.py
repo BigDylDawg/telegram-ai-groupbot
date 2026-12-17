@@ -77,6 +77,14 @@ COUNTS = (
     "A message counts once however often it says a word, and other forms of the word count too. "
     "Photos, stickers, voice notes and commands are not counted]"
 )
+# The model guesses at years: asked for someone's first message it tried 2018,
+# then 2019, and never 2022, when it was (2026-12-17). So the first of all is
+# given whatever days it asked about, and so are the counts.
+FIRST_HEADER = (
+    "[The first of all in this chat, whatever days you asked for, with what was said around it, "
+    "times in UTC.{marks}]"
+)
+ALL_TIME = "Over all time, not only those days:"
 MARKS = " When your reply uses one, put its label after the sentence that uses it, like [E2]"
 SAID_HEADER = (
     "[Older messages this person wrote in this chat, {amount}, from {first} to {last}, oldest "
@@ -158,6 +166,23 @@ def block(
     )
 
 
+def firsts(
+    passages: Sequence[Passage], words: Sequence[str], *, start: int = 1
+) -> tuple[str | None, tuple[Receipt, ...]]:
+    """Where someone or something first appears, each with its label."""
+    if not passages:
+        return None, ()
+    parts = [_part(passage, words, start + index) for index, passage in enumerate(passages)]
+    return "\n".join([FIRST_HEADER.format(marks=MARKS), *parts, FOOTER]), tuple(
+        Receipt(
+            number=start + index,
+            day=utc(passage.match.sent_at).date(),
+            message_id=passage.match.telegram_message_id,
+        )
+        for index, passage in enumerate(passages)
+    )
+
+
 def names(labels: Sequence[str]) -> dict[int, str]:
     """What to call each person in a count: their name, with the ID when two share it."""
     known = {user: label for label in labels if (user := speaker_id(label)) is not None}
@@ -183,6 +208,8 @@ def counted(what: str, tally: Tally, called: dict[int, str], *, most: int = NAME
     elif tally.people:
         user = tally.people[0][0]
         line += f", all from {called.get(user, f'id {user}')}"
+    if tally.first is not None and tally.last is not None:
+        line += f". First {_day(tally.first)}, last {_day(tally.last)}"
     if len(tally.years) > 1:
         line += ". By year: " + ", ".join(f"{year} {count:,}" for year, count in tally.years)
     return line

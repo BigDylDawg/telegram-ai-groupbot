@@ -4010,7 +4010,9 @@ the past, a Claude model finds it through the `search_history` it already has.
   that is 45 moments and 12,000 tokens.
 - **Counting.** In code, over every message, with every find: who says a word or a
   phrase and in which years, how much each person wrote, and their longest
-  silences. Asked of Opus 5.5 with the real function (2026-12-17, six questions):
+  silences, with the first and last time of each. A search limited to some days
+  says what holds over all time too, and a person's comes with their first message
+  and what was said around it. Asked of Opus 5.5 with the real function (2026-12-17, six questions):
   used for all five that needed it and not for banter, every number as counted,
   $0.04 to $0.12 an answer.
 - **Who sees it.** The asking Claude entry and Claude failovers. A question that

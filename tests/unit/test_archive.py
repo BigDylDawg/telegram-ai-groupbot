@@ -256,7 +256,8 @@ class TestSearching:
         everything = await ask(database, HistoryRequest("", person="@t4mm"))
         assert about is not None and "1 matched" in about
         assert everything is not None and "all 1, from 03 Jun 2019" in everything
-        assert "mine and nobody" in everything and "belongs to all" not in everything
+        theirs = everything.partition("Older messages this person wrote")[2]
+        assert "mine and nobody" in theirs and "belongs to all" not in theirs
 
     async def test_a_period_with_no_words(self, database: Database) -> None:
         await say(database, TAM, "camping was a complete disaster", number=1)
@@ -318,6 +319,8 @@ class TestSearching:
             (
                 shown.COVERED,
                 shown.COUNTS,
+                shown.FIRST_HEADER,
+                shown.ALL_TIME,
                 shown.PERIOD_HEADER,
                 HISTORY_TOOL_WHOLE["function"]["description"],
                 shown.NOT_MATCHED,
@@ -342,8 +345,8 @@ class TestCounting:
         found = await ask(database, HistoryRequest("canoe"))
         assert found is not None
         assert (
-            'Messages with "canoe": 3. By person: Seagull 2, Tam 1. By year: 2019 2, 2021 1'
-            in found
+            'Messages with "canoe": 3. By person: Seagull 2, Tam 1. First 03 Jun 2019, '
+            "last 03 Jun 2021. By year: 2019 2, 2021 1" in found
         )
 
     async def test_a_common_word_and_a_phrase_are_counted_too(self, database: Database) -> None:
@@ -397,6 +400,58 @@ class TestCounting:
         await say(database, (12, "Tam (id 12)"), "canoe", number=2)
         found = await ask(database, HistoryRequest("canoe"))
         assert found is not None and "Tam (id 9) 1" in found and "Tam (id 12) 1" in found
+
+
+class TestTheFirstOfAll:
+    async def test_a_persons_first_is_given_whatever_year_was_asked_about(
+        self, database: Database
+    ) -> None:
+        """Asked for someone's first message, the model tried one year at a time."""
+        began = LONG_AGO.replace(year=2022)
+        await say(database, SEAGULL, "anyone home", LONG_AGO, number=1)
+        await say(database, SEAGULL, "tv is on", began, number=2)
+        await say(database, TAM, "wait, now?", began + dt.timedelta(minutes=1), number=3)
+        await say(database, TAM, "back again", began + dt.timedelta(days=400), number=4)
+        receipts = Receipts()
+        found = await ask(
+            database,
+            HistoryRequest("", dt.date(2019, 1, 1), dt.date(2019, 12, 31), person="tam"),
+            receipts=receipts,
+        )
+        assert found is not None
+        assert "Messages in all: none" in found
+        ever = found.partition(shown.ALL_TIME)[2]
+        assert "Messages in all: 2, all from Tam. First 03 Jun 2022, last 08 Jul 2023" in ever
+        assert "The first of all in this chat" in ever
+        assert "Seagull (id 11): tv is on" in ever and "wait, now?" in ever
+        # Its label links to the message itself.
+        receipts.resolve("In 2022 [E1].")
+        assert [receipt.message_id for receipt in receipts.used] == [3]
+
+    async def test_and_with_no_dates_it_is_there_without_being_said_twice(
+        self, database: Database
+    ) -> None:
+        await say(database, TAM, "hi", number=1)
+        found = await ask(database, HistoryRequest("", person="tam"))
+        assert found is not None and "The first of all in this chat" in found
+        assert shown.ALL_TIME not in found
+
+    async def test_a_word_before_the_days_asked_for(self, database: Database) -> None:
+        await say(database, TAM, "bought a canoe", number=1)
+        await say(database, SEAGULL, "sold it", LONG_AGO.replace(year=2021), number=2)
+        found = await ask(database, HistoryRequest("canoe", dt.date(2021, 1, 1)))
+        assert found is not None
+        assert 'Messages with "canoe": none' in found
+        assert 'Messages with "canoe": 1, all from Tam. First 03 Jun 2019' in found
+        assert "bought a canoe" in found.partition("The first of all")[2]
+
+    async def test_nobody_opted_out_is_the_first(self, database: Database) -> None:
+        await say(database, SEAGULL, "canoe, secretly", number=1)
+        await say(database, TAM, "canoe", LONG_AGO + dt.timedelta(minutes=2), number=2)
+        async with database.session() as db:
+            await chatter.opt_out(db, GROUP, 11)
+        found = await ask(database, HistoryRequest("canoe", dt.date(2021, 1, 1)))
+        assert found is not None and "secretly" not in found and "(@t4mm, id 9): canoe" in found
 
 
 class TestLookingBackOverAYear:

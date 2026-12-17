@@ -7,6 +7,7 @@ Only in a group on ARCHIVE_CHAT_IDS that is allowlisted as a whole and has
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -113,7 +114,21 @@ def searcher(
     async def counts(
         db: AsyncSession, request: HistoryRequest, words: list[str], users: list[int]
     ) -> list[str]:
-        """The numbers someone may be asking for, whatever else was found."""
+        """The numbers someone may be asking for, whatever else was found.
+
+        In the days asked about and then over all time: the model asks about
+        the wrong year, and a none for it must not read as a none for ever.
+        """
+        lines = await tallies(db, request, words, users)
+        if request.since or request.until:
+            ever = replace(request, since=None, until=None)
+            if words or users:
+                lines += [shown.ALL_TIME, *await tallies(db, ever, words, users)]
+        return lines
+
+    async def tallies(
+        db: AsyncSession, request: HistoryRequest, words: list[str], users: list[int]
+    ) -> list[str]:
         called = shown.names(
             [*await recall.speakers(db, chat_id), *await archive.people(db, chat_id)]
         )
@@ -220,16 +235,31 @@ def searcher(
                 room = shown.MENTIONED_TOKEN_CAP if found.passages else 0
                 said = shown.said_block(rows, total, cap=shown.PERSON_TOKEN_CAP - room)
             numbers = await counts(db, request, topic, users)
+            # A person's first, or a word's when the days asked for may miss it.
+            openings: list[archive.Passage] = []
+            asked = [f'"{word}"' for word in topic] if theirs or not users else []
+            if (asked and (request.since or request.until)) or (users and not asked):
+                for whose in [[user] for user in users[:3]] or [[]]:
+                    opening = await archive.first_of(
+                        db,
+                        chat_id,
+                        " AND ".join(asked) or None,
+                        before=before,
+                        users=whose,
+                    )
+                    openings += [opening] if opening is not None else []
         long = found.period and len(found.passages) > archive.PASSAGES
         cap = shown.LONG_TOKEN_CAP if long else shown.TOKEN_CAP
+        start = receipts.next_number if receipts is not None else 1
+        opened, first_marks = shown.firsts(openings, topic, start=start)
         passages, marks = shown.block(
             found,
             topic,
-            start=receipts.next_number if receipts is not None else 1,
+            start=start + len(first_marks),
             cap=shown.MENTIONED_TOKEN_CAP if said else cap,
         )
         if receipts is not None:
-            receipts.add(marks)
+            receipts.add((*first_marks, *marks))
         # Counts, never a word of it.
         log.info(
             "archive_searched",
@@ -245,6 +275,6 @@ def searcher(
             matched=bool(parts),
         )
         told = shown.counts_block(numbers, limited=bool(request.since or request.until))
-        return "\n".join([reach, told, *parts])
+        return "\n".join([reach, told, *([opened] if opened else []), *parts])
 
     return search
