@@ -15,7 +15,7 @@ import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from typing import Final
 
-from gptbot.llm.stream import Work
+from gptbot.llm.stream import Work, Working
 
 # Half of Claude's first words arrive within 4.7 seconds and three quarters
 # within 7.4 (129 logged streams, 2026-12-17), so most replies never show one.
@@ -78,12 +78,16 @@ class Progress:
 
 
 async def with_pauses[T](events: AsyncIterator[T], quiet: float) -> AsyncGenerator[T | Pause]:
-    """`events`, with PAUSE each time one has been `quiet` seconds without another.
+    """`events`, with PAUSE once the chat has seen nothing new for `quiet` seconds.
+
+    A tool starting shows nobody anything, so it does not start the wait again:
+    a reply of many short steps would otherwise never pause. After a PAUSE it
+    does, so that one more follows the last step of a burst.
 
     One task reads the whole stream, rather than one per event: a stream holds
     timeouts and connections open between events, which must be closed by the
-    task that opened them. Close this to cancel it. What the
-    stream raises is raised here, in its place.
+    task that opened them. Close this to cancel it. What the stream raises is
+    raised here, in its place.
     """
     waiting: asyncio.Queue[T | BaseException | None] = asyncio.Queue()
 
@@ -100,20 +104,22 @@ async def with_pauses[T](events: AsyncIterator[T], quiet: float) -> AsyncGenerat
             waiting.put_nowait(None)
 
     reader = asyncio.create_task(read())
-    paused = False
+    deadline: float | None = time.monotonic() + quiet
     try:
         while True:
+            left = None if deadline is None else max(deadline - time.monotonic(), 0)
             try:
-                event = await asyncio.wait_for(waiting.get(), None if paused else quiet)
+                event = await asyncio.wait_for(waiting.get(), left)
             except TimeoutError:
-                paused = True
+                deadline = None
                 yield PAUSE
                 continue
-            paused = False
             if event is None:
                 return
             if isinstance(event, BaseException):
                 raise event
+            if deadline is None or not isinstance(event, Working):
+                deadline = time.monotonic() + quiet
             yield event
     finally:
         reader.cancel()

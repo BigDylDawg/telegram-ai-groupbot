@@ -3825,8 +3825,11 @@ with only "typing" to show for it. A reply that runs code can go minutes.
 - `ClaudeClient.stream` yields `Working` as each server tool starts, and the
   chain yields one before a search the bot runs itself. It is not output, so
   the rule about retrying before the first fragment is unchanged.
-- `with_pauses` reads the stream in one task and reports a silence of 6
-  seconds. Only then, and only with a tool known to be running, is a line shown.
+- `with_pauses` reads the stream in one task and reports when the chat has seen
+  nothing new for 6 seconds. Only then, and only with a tool known to be
+  running, is a line shown. A step starting does not restart the wait: until it
+  was taken out, steps under 6 seconds apart never showed one. Text the pacing
+  held back is shown as a tool starts.
   A change of step shows at once after that, at most one line in 3 seconds.
 - The answer takes the line's message over with an edit. Typing goes on beside
   the line until it does. A line under text already shown goes with the next
@@ -3841,8 +3844,8 @@ line whose send timed out but landed is left behind, as its ID is not known.
 Buffered replies (`STREAM_REPLIES` off) show none.
 
 Acceptance: `tests/unit/test_progress.py`. Checked live on 2026-12-17 with one
-reply that ran code four times: a line at 11 seconds, one under the text, and
-nothing left of either.
+replies that ran code several times: a line in a message of its own and one
+under the text, and nothing left of either.
 
 ## 6. Risks
 

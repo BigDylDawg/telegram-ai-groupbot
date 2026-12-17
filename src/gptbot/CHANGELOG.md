@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.4
+
+- I say what I am doing sooner on a long job, and a sentence no longer sits half written while I work.
+
 ## 2026.12.17.3
 
 - When a reply takes a while, I say what I am doing: running code, searching the web or reading a page. The answer then takes that message's place.

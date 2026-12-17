@@ -97,6 +97,18 @@ class TestPauses:
         assert [event for event in seen if not isinstance(event, Pause)] == ["a", "b", "c"]
         assert [isinstance(event, Pause) for event in seen] == [False, True, False, False]
 
+    async def test_steps_shorter_than_the_wait_still_pause(self) -> None:
+        """Live, each step restarted the clock and the first line came at 11 seconds."""
+
+        async def events() -> AsyncIterator[Working]:
+            for _ in range(6):
+                yield Working("code")
+                await asyncio.sleep(SLOW * 2)
+
+        seen = [event async for event in with_pauses(events(), SLOW * 5)]
+
+        assert any(isinstance(event, Pause) for event in seen[:-1])
+
     async def test_a_failure_arrives_after_what_came_before_it(self) -> None:
         async def events() -> AsyncIterator[str]:
             yield "a"
@@ -163,6 +175,23 @@ class TestOnScreen:
             (1, "Let me check.\n\n<i>Searching the web...</i>"),
             (1, "Let me check."),
         ]
+
+    async def test_text_held_back_is_shown_once_a_tool_starts(self) -> None:
+        """A sentence stopped at "Now build" for 12 seconds of the first live run."""
+        telegram = Telegram()
+        renderer = StreamRenderer(telegram.send, telegram.edit, now=FakeClock())
+        await renderer.feed("Now build")
+        await renderer.feed(" it.")
+        assert telegram.edited == []
+
+        await renderer.flush()
+        await renderer.flush()
+        assert telegram.edited == [(1, "Now build it.")]
+
+        # A step later, with the line up: it stays.
+        await renderer.show_status("Running code...", AsyncMock())
+        await renderer.flush()
+        assert len(telegram.edited) == 2
 
     async def test_a_line_somebody_deleted_costs_nothing(self) -> None:
         telegram = Telegram()

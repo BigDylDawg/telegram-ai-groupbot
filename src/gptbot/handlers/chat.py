@@ -3464,6 +3464,8 @@ async def _stream_reply(
                 await show_work()
             elif isinstance(event, Working):
                 work.started(event.kind)
+                if progress:
+                    await renderer.flush()
                 await show_work()
             elif isinstance(event, ContentDelta):
                 work.answered()

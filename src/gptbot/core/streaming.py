@@ -122,6 +122,8 @@ class StreamRenderer:
         # Phase 47. The message holding a progress line and no answer yet, which
         # the first text takes over.
         self._status_id: int | None = None
+        # Whether a line is under the text now on screen.
+        self._lined = False
 
     @property
     def started(self) -> bool:
@@ -154,7 +156,17 @@ class StreamRenderer:
             # goes out even when nothing follows the line.
             self._rendered = ""
             self._last_edit_at = self._now()
+            self._lined = True
         return True
+
+    async def flush(self) -> None:
+        """Show text held back by the pacing, when nothing is about to follow it.
+
+        Or a sentence stops half way for as long as the tool after it runs. Not
+        while a line is under the text, which is all on screen already.
+        """
+        if self.started and not self._lined and self._current:
+            await self._commit(self._current, final=False)
 
     def drop_status(self) -> int | None:
         """The progress message no answer took over, now the caller's to delete."""
@@ -279,6 +291,7 @@ class StreamRenderer:
 
         self._rendered = text
         self._last_edit_at = self._now()
+        self._lined = False
 
     async def _take_over_status(self, rendered: str, source: str) -> int | None:
         """The progress message, turned into the answer's first. None without one, or if refused."""
