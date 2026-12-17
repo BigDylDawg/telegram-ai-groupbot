@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import io
 import json
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from PIL import Image
 from sqlalchemy import select
+from telegram import Chat, Message, PhotoSize, Update, User
 
 from gptbot import bot as bot_module
 from gptbot.core import markup as drawing
@@ -281,6 +284,8 @@ class TestTheTurn:
 
         assert done.image is None and done.text == "I couldn't mark it."
         assert markup.failed_block() in str(claude.calls[1]["messages"])
+        # The same tools, all taken back, so the answer reads the cache.
+        assert claude.calls[1]["tools"] == [MARK_TOOL] and claude.calls[1]["withdraw"] is True
 
     async def test_with_no_words_of_its_own_it_is_asked_for_some(self) -> None:
         claude = FakeClaude(asking(call(caption="")), answer("There."))
@@ -295,10 +300,12 @@ class TestTheTurn:
 
 
 class TestInTheChat:
-    async def test_it_is_not_one_of_the_days_pictures(
-        self, database: Database, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("replying", [False, True])
+    async def test_a_photo_sent_or_replied_to_comes_back_marked(
+        self, database: Database, monkeypatch: pytest.MonkeyPatch, replying: bool
     ) -> None:
-        from tests.unit.test_stream_handler import make_context, make_update
+        """Through the handler, the download and the switch, with no image model set."""
+        from tests.unit.test_image_handler import make_context
 
         sent: list[bytes] = []
 
@@ -317,16 +324,42 @@ class TestInTheChat:
             usage={"prompt_tokens": 10, "completion_tokens": 5},
             tool_calls=(call(),),
         )
-        chain = make_chain(FakeClaude([last]), chain=[OPUS]).with_marks()
-        context = make_context(chain, database)
-        monkeypatch.setattr("gptbot.llm.markup.photos_in", lambda messages: {1: url_of(photo())})
+        claude = FakeClaude([last])
+        context = make_context(make_chain(claude, chain=[OPUS]), database, images=None)
+        context.application.bot_data[chat_handler.VISION_KEY] = [OPUS]
+        context.application.bot_data[chat_handler.MARKS_KEY] = True
+        downloaded = MagicMock(file_size=100)
+        downloaded.download_as_bytearray = AsyncMock(return_value=bytearray(photo()))
+        context.bot.get_file = AsyncMock(return_value=downloaded)
 
-        await chat_handler.respond(make_update(context.bot, "circle the mug"), context)
+        sizes = (PhotoSize(file_id="f", file_unique_id="u", width=400, height=300, file_size=64),)
+        chat = Chat(id=7, type=Chat.PRIVATE)
+        now = dt.datetime.now(tz=dt.UTC)
+        asker = User(id=7, first_name="T", is_bot=False)
+        other = User(id=9, first_name="O", is_bot=False)
+        holder = Message(message_id=900, date=now, chat=chat, from_user=other, photo=sizes)
+        message = Message(
+            message_id=901,
+            date=now,
+            chat=chat,
+            from_user=asker,
+            **(
+                {"text": "circle the mug", "reply_to_message": holder}
+                if replying
+                else {"caption": "circle the mug", "photo": sizes}
+            ),
+        )
+        for one in (holder, message):
+            one.set_bot(context.bot)
 
-        assert len(sent) == 1
+        await chat_handler.respond(Update(update_id=1, message=message), context)
+
+        assert MARK_TOOL in claude.calls[0]["tools"]
+        assert [opened(data).size for data in sent] == [(400, 300)]
         async with database.session() as db:
             rows = await history.recent(db, 7)
             kinds = list((await db.execute(select(UsageRecord.kind))).scalars())
+        # Not one of the day's pictures.
         assert kinds == ["reply"]
         assert rows[-1].content == (
             f"[picture sent: the photo with marks drawn on it (circle)]\n\n{CAPTION}"

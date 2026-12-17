@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+from functools import partial
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from telegram import Message
@@ -13,6 +15,7 @@ from gptbot.chat import maths
 from gptbot.core.beside import MAX_HELD, SourceLinks, without_links
 from gptbot.core.formatting import footer_links, sources_footer
 from gptbot.core.markdown import to_html
+from gptbot.core.streaming import StreamRenderer
 from gptbot.db import history
 from gptbot.db.session import Database
 from gptbot.handlers import chat as chat_handler
@@ -182,6 +185,40 @@ class TestInTheChat:
         shown = screen or sent[-1]
         assert "</a>).\n\nSorry" in shown
         assert stored == "It won.\n\nSorry, that is all."
+
+    async def test_no_card_until_the_reply_is_whole(
+        self, database: Database, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A link is in the text from early on, and Telegram previews the first it sees."""
+        options: list[Any] = []
+
+        unpaced = partial(StreamRenderer, min_interval=0)
+        monkeypatch.setattr(chat_handler, "StreamRenderer", unpaced)
+
+        async def reply_text(self: Message, text: str, **kwargs: Any) -> Message:
+            options.append((text, kwargs["link_preview_options"]))
+            return Message(message_id=99, date=dt.datetime.now(tz=dt.UTC), chat=self.chat)
+
+        monkeypatch.setattr(Message, "reply_text", reply_text)
+        script = [
+            ContentDelta("It won", sources=(NEWS,)),
+            ContentDelta(".\n\n" + "And so on. " * 30),
+            ContentDelta("Done."),
+            final(NEWS),
+        ]
+        context = make_context(make_chain(FakeClaude(script), chain=[OPUS]), database)
+        context.application.bot_data[chat_handler.BESIDE_KEY] = True
+        context.bot.edit_message_text = AsyncMock(
+            side_effect=lambda text, **kwargs: options.append(
+                (text, kwargs["link_preview_options"])
+            )
+        )
+
+        await chat_handler.respond(make_update(context.bot, "who won?"), context)
+
+        assert any("<a href" in text for text, _ in options[:-1]), options
+        assert all(card.is_disabled for _, card in options[:-1])
+        assert options[-1][1].url == NEWS.url and options[-1][1].prefer_small_media
 
     def test_the_switch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         assert bot_module.build(wiring.make_settings()).bot_data[chat_handler.BESIDE_KEY] is False
