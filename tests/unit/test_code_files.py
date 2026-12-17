@@ -22,14 +22,20 @@ from telegram import Chat, InputMediaDocument, InputMediaPhoto, Message
 from telegram.constants import FileSizeLimit
 from telegram.error import BadRequest, RetryAfter, TimedOut
 
+from gptbot.chat.unsent import Unsent, notice
 from gptbot.core import reply as reply_module
 from gptbot.db.session import Database
 from gptbot.handlers import chat as chat_handler
 from gptbot.llm import claude as claude_module
 from gptbot.llm.chain import ModelChain
-from gptbot.llm.claude import MAX_FILE_BYTES, MAX_FILES, ClaudeClient, SandboxFile
+from gptbot.llm.claude import (
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    ClaudeClient,
+    SandboxFile,
+)
 from gptbot.llm.client import OpenRouterClient
-from gptbot.llm.errors import LLMCreditExhausted, LLMError
+from gptbot.llm.errors import LLMCreditExhausted, LLMError, LLMFileTooBig
 from gptbot.llm.image import IMAGE_TOOL
 from gptbot.llm.reminder import REMINDER_TOOL
 from gptbot.llm.search import SEARCH_TOOL
@@ -183,6 +189,57 @@ class TestTheToolIsOffered:
         )
 
         assert "tools" not in server.requests[0]
+
+
+class TestWhatRanIsLogged:
+    """claude_code_ran: where a turn's input went, never what it was."""
+
+    async def test_by_tool_and_size_and_never_by_content(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        recorder = RecordingLog()
+        monkeypatch.setattr(claude_module, "log", recorder)
+        shell = {**ran("s1"), "input": {"command": "cat secret.txt"}}
+        printed = plain("s1")
+        printed["content"]["stdout"] = "SECRET" * 10
+        viewed = {
+            "type": "text_editor_code_execution_tool_result",
+            "tool_use_id": "s2",
+            "content": {
+                "type": "text_editor_code_execution_view_result",
+                "file_type": "image",
+                "content": "PIXELS" * 1000,
+            },
+        }
+        look = {
+            **ran("s2"),
+            "name": "text_editor_code_execution",
+            "input": {"command": "view", "path": "/files/output/secret.png"},
+        }
+        server = Server(message([shell, printed, look, viewed, text("Done.")]))
+
+        await client_on(server, code_execution=True).complete(
+            HEAD, MESSAGES, max_tokens=2000, effort="low", tools=[SEARCH_TOOL]
+        )
+
+        (fields,) = [f for _, event, f in recorder.calls if event == "claude_code_ran"]
+        first, second = fields["largest"]
+        assert fields["runs"] == 2
+        assert first.startswith("text_editor_code_execution:view:image=60")
+        assert second.startswith("code_execution=")
+        assert not any(word in str(recorder.calls) for word in ("secret", "SECRET", "PIXELS"))
+
+    async def test_a_turn_that_ran_nothing_logs_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        recorder = RecordingLog()
+        monkeypatch.setattr(claude_module, "log", recorder)
+
+        await client_on(Server(message([text("Hi.")])), code_execution=True).complete(
+            HEAD, MESSAGES, max_tokens=2000, effort="low", tools=[SEARCH_TOOL]
+        )
+
+        assert "claude_code_ran" not in events(recorder)
 
 
 class TestFilesComeBack:
@@ -365,7 +422,9 @@ class TestAFailedRunIsLogged:
         )
 
         assert [
-            (event, fields["tool"], fields["error_code"]) for _, event, fields in recorder.calls
+            (event, fields["tool"], fields["error_code"])
+            for _, event, fields in recorder.calls
+            if event != "claude_code_ran"
         ] == [("claude_server_tool_failed", "code_execution", "execution_time_exceeded")]
 
     @pytest.mark.parametrize("kind", ["code_execution_result", "encrypted_code_execution_result"])
@@ -415,7 +474,7 @@ class TestAFailedRunIsLogged:
             HEAD, MESSAGES, max_tokens=2000, effort="low", tools=[SEARCH_TOOL]
         )
 
-        return recorder.calls
+        return [call for call in recorder.calls if call[1] != "claude_code_ran"]
 
 
 class TestAPausedTurn:
@@ -554,6 +613,7 @@ def chat_message(**sends: Any) -> MagicMock:
     sent.reply_photo = AsyncMock(side_effect=sends.get("photo_error"))
     sent.reply_document = AsyncMock()
     sent.reply_media_group = AsyncMock(side_effect=sends.get("album_error"))
+    sent.reply_text = AsyncMock(side_effect=sends.get("text_error"))
     return sent
 
 
@@ -649,8 +709,8 @@ class TestTheHandlerSendsThem:
         sent.get_bot.return_value.send_photo.assert_awaited_once()
         sent.reply_document.assert_not_awaited()
 
-    async def test_a_failed_download_says_nothing(self) -> None:
-        """The reply is already on screen: an apology under it would be worse."""
+    async def test_a_failed_download_is_said(self) -> None:
+        """Only logged until 2026-12-17, so nobody knew there had been a file."""
         api = FilesApi(missing=True)
         sent = chat_message()
 
@@ -660,6 +720,7 @@ class TestTheHandlerSendsThem:
 
         sent.reply_photo.assert_not_awaited()
         sent.reply_document.assert_not_awaited()
+        assert told(sent) == "I made a file but could not send it. Ask me for it again."
 
     async def test_nothing_happens_without_files_or_a_claude_client(self) -> None:
         sent = chat_message()
@@ -670,6 +731,111 @@ class TestTheHandlerSendsThem:
         )
 
         sent.reply_photo.assert_not_awaited()
+
+
+def told(sent: MagicMock) -> str:
+    """The one message about files that did not arrive."""
+    sent.reply_text.assert_awaited_once()
+    return str(sent.reply_text.await_args.args[0])
+
+
+class TestAFileThatDoesNotArrive:
+    """Said in the chat since 2026-12-17, the owner's choice, in one message."""
+
+    async def send(
+        self, monkeypatch: pytest.MonkeyPatch, sent: MagicMock, *files: Any, **options: Any
+    ) -> list[tuple[str, int | None]]:
+        client = client_on(FilesApi())
+        monkeypatch.setattr(client, "download", AsyncMock(side_effect=files))
+        ids = tuple(f"file_{n}" for n in range(len(files)))
+        return await chat_handler._send_files(  # noqa: SLF001
+            sent, {chat_handler.CLAUDE_KEY: client}, ids, **options
+        )
+
+    async def test_one_too_big_is_said_after_the_rest_went(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent = chat_message()
+        sent.reply_document.return_value.message_id = 5
+
+        kept = await self.send(
+            monkeypatch,
+            sent,
+            LLMFileTooBig("big.zip", 61_200_000, MAX_FILE_BYTES),
+            sized("text/csv", 9, "a.csv"),
+        )
+
+        sent.reply_document.assert_awaited_once()
+        assert told(sent) == (
+            "I made a file that is too big to send here: 62 MB, and the limit is 50 MB. "
+            "Ask and I will try to make it smaller."
+        )
+        # Named for a follow-up all the same: it is still in the sandbox.
+        assert kept == [("a.csv", 5), ("big.zip", None)]
+
+    async def test_nothing_is_said_when_all_arrive(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        sent = chat_message()
+
+        await self.send(monkeypatch, sent, sized("text/csv", 9))
+
+        sent.reply_text.assert_not_awaited()
+
+    async def test_a_send_that_timed_out_may_have_landed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent = chat_message(album_error=TimedOut())
+
+        await self.send(monkeypatch, sent, *(sized("image/png", 9, name) for name in "ab"))
+
+        assert told(sent).startswith("2 files I made may not have arrived.")
+
+    async def test_a_refused_send_did_not(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        sent = chat_message()
+        sent.reply_document.side_effect = BadRequest("Something about https://api.example")
+
+        await self.send(monkeypatch, sent, sized("text/csv", 9))
+
+        assert told(sent) == "I made a file but could not send it. Ask me for it again."
+
+    async def test_a_reply_that_was_only_files_still_names_its_model(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent = chat_message()
+
+        await self.send(monkeypatch, sent, LLMError("gone"), caption="<code>m</code>")
+
+        assert told(sent).endswith("\n\n<code>m</code>")
+        assert sent.reply_text.await_args.kwargs["parse_mode"] == "HTML"
+
+    async def test_a_notice_that_fails_is_only_logged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        recorder = RecordingLog()
+        monkeypatch.setattr(chat_handler, "log", recorder)
+        sent = chat_message(text_error=TimedOut())
+
+        await self.send(monkeypatch, sent, LLMError("gone"))
+
+        assert events(recorder) == ["code_file_failed", "unsent_not_told"]
+
+    def test_each_reason_has_its_own_line(self) -> None:
+        text = notice(
+            [
+                Unsent(size=60_000_000),
+                Unsent(size=70_000_000),
+                Unsent(),
+                Unsent(),
+                Unsent("a", unsure=True),
+            ],
+            MAX_FILE_BYTES,
+        )
+
+        assert text.splitlines() == [
+            "I made 2 files that are too big to send here: 60 MB and 70 MB, and the limit is "
+            "50 MB. Ask and I will try to make them smaller.",
+            "I made 2 files but could not send them. Ask me for them again.",
+            "A file I made may not have arrived. If you do not see it, ask me for it again.",
+        ]
 
 
 def events(recorder: RecordingLog) -> list[str]:
@@ -872,7 +1038,7 @@ class TestSeveralGoAsAnAlbum:
 
         sent.reply_media_group.assert_awaited_once()
         sent.reply_photo.assert_not_awaited()
-        assert events(recorder) == ["code_file_failed"]
+        assert events(recorder) == ["code_file_failed", "unsent_told"]
 
     async def test_slow_mode_is_waited_out(self, monkeypatch: pytest.MonkeyPatch) -> None:
         slept: list[float] = []

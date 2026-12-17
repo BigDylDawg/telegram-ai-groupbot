@@ -96,9 +96,10 @@ def workspace_note(names: Sequence[str]) -> str:
     time, and one of six such turns hung on a command for five minutes
     (2026-12-16). Code run in one line leaves no script, and with none a model
     once recoloured a chart pixel by pixel, at four times the cost. Never
-    opening a picture is a precaution: one opened while drawing came back as
-    text, 218,000 tokens (llm/drawing.py). Two live pairs with and without the
-    words (2026-12-17) opened none either way, so what they prevent is unproven.
+    opening a picture, because the file editor's `view` hands it back as base64
+    text, about 1.3 tokens for every byte of it, read again by each step after
+    (probed 2026-12-17). It is rare: two live pairs with and without the words
+    opened none, so how far they help is for claude_code_ran to show.
     "Otherwise ignore this" because it rides every turn of that person's for a
     day: probed, banter and a reminder request were answered as if it were not
     there.
@@ -109,8 +110,8 @@ def workspace_note(names: Sequence[str]) -> str:
         "/files/input, /files/output and /tmp, with any script you left; look only there. When "
         "this message is about one of them, change or read it there with code, never by drawing "
         "a picture. To change a chart, rerun its script, or if none is left write it again from "
-        "the data, never by editing the pixels. You cannot see a picture you make: opening one "
-        "only fills this with its raw bytes. So never open, view, print or encode a picture or "
-        "any other binary file, and check its dimensions or size with code. Otherwise ignore "
-        "this]"
+        "the data, never by editing the pixels. You cannot see a picture you make: the view "
+        "command only returns its raw bytes as text. So never open, view, print or encode a "
+        "picture or any other binary file, and check its dimensions or size with code. "
+        "Otherwise ignore this]"
     )

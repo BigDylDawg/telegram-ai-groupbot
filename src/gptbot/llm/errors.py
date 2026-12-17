@@ -255,3 +255,12 @@ class CatalogueUnavailable(LLMError):
     only decides what /modellist may offer, so a caller degrades the menu
     rather than the bot.
     """
+
+
+class LLMFileTooBig(LLMError):
+    """A file code execution wrote that Telegram would not take, so it was not downloaded."""
+
+    def __init__(self, name: str, size: int, limit: int) -> None:
+        super().__init__(f"file is {size} bytes, over {limit}")
+        self.name = name
+        self.size = size

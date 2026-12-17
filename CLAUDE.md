@@ -1695,8 +1695,11 @@ If a change makes one of these tests fail, the change is wrong.
   for Claude alone and never stored. It names the folders and says to rerun
   the script: without that, models ran `find /` first, one turn hung for five
   minutes, and one edit was done pixel by pixel. It also says never to open a
-  picture, which came back as 218,000 tokens of text once while drawing: a
-  precaution, since in two live pairs (2026-12-17) neither wording opened one. **A sandbox that is gone is
+  picture: the sandbox's `view` command returns one as base64 text, about 1.3
+  tokens a byte, which every later step reads again (probed 2026-12-17). Only a
+  follow-up carries the note, so a first request has no such guard.
+  `claude_code_ran` logs each turn's results by tool and size, never content: a
+  picture opened reads `view:image` there. **A sandbox that is gone is
   not an error:** the request succeeds and every command in it fails, so
   `Workspace.lost` is read from the results and its rows are dropped, or every
   later turn would tell the chat Python is broken. An upload is deleted with
@@ -1731,7 +1734,10 @@ If a change makes one of these tests fail, the change is wrong.
   left one in the store for good. The handler writes the turn first, then
   sends at most `MAX_FILES`, an image as a photo and the rest as a document
   (two or more of a kind as one album since Phase 40d), through
-  `core/reply.py`; a failure is logged, never shown. A file may be as big as
+  `core/reply.py`; one that does not arrive is said in one message after
+  the rest (`chat/unsent.py`, the owner's choice on 2026-12-17; only logged until
+  then), giving no reason but size, and its name is kept with the sandbox so
+  "send it again" finds it. A file may be as big as
   Telegram takes (50 MB, `MAX_FILE_BYTES`; 20 until 2026-12-17), and one over
   10 MB gets a longer upload timeout. An album is one upload, so files over 50
   MB together go one at a time, and an image over 10 MB goes as a document. Nothing about a

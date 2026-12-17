@@ -2655,7 +2655,7 @@ tools "can confuse the model":
   file (at most four), sends an image as a photo and anything else, or a
   photo Telegram refuses, as a document, through `core/reply.py` so a
   deleted question still gets it. A failure is logged (`code_file_failed`)
-  and never shown in the chat: the reply already went out. `_sandbox` then
+  and, since 2026-12-17 (5.33), said in the chat. `_sandbox` then
   deletes every file in the turn's record, sent or not, in a `finally`.
 - Nothing about the file is stored in the conversation; the reply text says
   what was made. A reply that is only a file has no text, so it is sent
@@ -3790,16 +3790,19 @@ second photo answered from the others. Four photos added about 6,400 tokens.
    be asked again with the same budget.
 2. **Big files.** A file from the sandbox may be 50 MB, what Telegram takes, not
    20. One over 10 MB gets an upload timeout set by its size.
-3. **The sandbox note** says never to open a picture. A precaution: two live
-   pairs, with and without it, opened none.
+3. **The sandbox note** says never to open a picture. The sandbox's `view`
+   command returns one as base64 text: a 12,420 byte PNG came back as 16,603
+   characters. Every step after it reads that again.
+4. **Files that do not arrive are said** in the chat, the owner's choice, in one
+   message after the rest (`chat/unsent.py`): too big, failed, or perhaps sent.
+5. **`claude_code_ran`** logs what each turn's code returned, by tool and size.
 
-Not settled: what makes a follow-up in the sandbox read far more than its files
-(one read over a million tokens). Nothing logs what its code printed. And
-whether more room lets a starved reply finish: the two sizes are not yet seen
-live.
+Not settled: how often a picture is opened with the note and without it (two
+live pairs opened none either way), and whether more room lets a starved reply
+finish. Neither is seen live yet.
 
-Acceptance: `TestClaudesOwnBudget` in `test_claude_chain.py`, `TestBigFiles` in
-`test_code_files.py`.
+Acceptance: `TestClaudesOwnBudget` in `test_claude_chain.py`; `TestBigFiles`,
+`TestAFileThatDoesNotArrive` and `TestWhatRanIsLogged` in `test_code_files.py`.
 
 ## 6. Risks
 

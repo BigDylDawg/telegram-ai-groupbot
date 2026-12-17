@@ -83,6 +83,7 @@ from gptbot.llm.errors import (
     LLMBadRequest,
     LLMCreditExhausted,
     LLMError,
+    LLMFileTooBig,
     LLMRateLimited,
     LLMRefused,
 )
@@ -205,6 +206,11 @@ _CODE_ERRORS = (
     BetaBashCodeExecutionToolResultError,
     BetaTextEditorCodeExecutionToolResultError,
 )
+# For claude_code_ran: the file editor's own words, the only ones it may log, as
+# a shell command is under the same key. And how many results it names.
+_EDITOR_COMMANDS = ("view", "create", "str_replace", "insert")
+_VIEWED_TYPES = ("text", "image", "pdf")
+LOGGED_RUNS = 5
 # What a run says, on stderr and with a failing exit code rather than an error
 # block, when its code called a server tool past that tool's max_uses. Seen
 # 2026-12-16. Logged under a code of the bot's own, since the API gives none.
@@ -951,6 +957,7 @@ class ClaudeClient:
             params = _resumed(params, response)
 
         _log_tool_failures(model, parts)
+        _log_code_runs(model, parts)
         last = parts[-1]
         text = _without_leading_selectors(_passages(parts))
         # A withdrawn function cannot run, so a call to one is no answer.
@@ -1086,6 +1093,7 @@ class ClaudeClient:
             params = _resumed(params, final)
 
         _log_tool_failures(model, parts)
+        _log_code_runs(model, parts)
         last = parts[-1]
         # A withdrawn function cannot run, so a call to one is no answer.
         calls = _callable(_tool_calls(last), withdraw)
@@ -1142,6 +1150,7 @@ class ClaudeClient:
         except TimeoutError as exc:
             raise LLMError(f"drawing took over {drawing.TIMEOUT_SECONDS:.0f}s") from exc
         _log_tool_failures(model, parts)
+        _log_code_runs(model, parts)
         usage = _usage(parts)
         made = file_ids(parts)
         box = next((part.container for part in reversed(parts) if part.container), None)
@@ -1184,11 +1193,14 @@ class ClaudeClient:
         return stored.id
 
     async def download(self, file_id: str) -> SandboxFile:
-        """A file code execution wrote, by its Files API ID. LLMError on any failure."""
+        """A file code execution wrote, by its Files API ID. LLMError on any failure.
+
+        LLMFileTooBig, before downloading anything, for one over MAX_FILE_BYTES.
+        """
         try:
             meta = await self._client.files.retrieve_metadata(file_id)
             if meta.size_bytes > MAX_FILE_BYTES:
-                raise LLMError(f"file is {meta.size_bytes} bytes, over {MAX_FILE_BYTES}")
+                raise LLMFileTooBig(meta.filename, meta.size_bytes, MAX_FILE_BYTES)
             response = await self._client.files.download(file_id)
             data = await response.read()
         except anthropic.APIError as exc:
@@ -1614,6 +1626,61 @@ def _log_tool_failures(model: str, parts: Sequence[BetaMessage]) -> None:
             searches=sum(_searches(part.usage) for part in parts),
             continuations=len(parts) - 1,
         )
+
+
+def _log_code_runs(model: str, parts: Sequence[BetaMessage]) -> None:
+    """One line for a turn that ran code: which tool each result came from, and its size.
+
+    Never a command, a file name or a word of what came back. Everything a run
+    prints is read again by every step after it, and a follow-up on 2026-12-17
+    read over a million tokens with nothing in the log to say what they were.
+    `largest` is the biggest results, as "tool:command:file type=characters",
+    the last two for the file editor alone. A picture opened there says
+    "view:image", and comes back as base64, not as anything the model sees.
+    """
+    asked = {
+        block.id: block
+        for part in parts
+        for block in part.content
+        if isinstance(block, BetaServerToolUseBlock)
+    }
+    runs: list[tuple[int, str]] = []
+    for part in parts:
+        for block in part.content:
+            if not isinstance(block, _CODE_RESULTS):
+                continue
+            use = asked.get(block.tool_use_id)
+            labels = [use.name if use else block.type.removesuffix("_tool_result")]
+            command = use.input.get("command") if use else None
+            if command in _EDITOR_COMMANDS:
+                labels.append(str(command))
+            file_type = getattr(block.content, "file_type", None)
+            if file_type in _VIEWED_TYPES:
+                labels.append(str(file_type))
+            runs.append((_characters(block.content.model_dump(warnings=False)), ":".join(labels)))
+    if not runs:
+        return
+    largest = sorted(runs, key=lambda run: run[0], reverse=True)[:LOGGED_RUNS]
+    log.info(
+        "claude_code_ran",
+        model=model,
+        runs=len(runs),
+        result_chars=sum(size for size, _ in runs),
+        largest=[f"{label}={size}" for size, label in largest],
+        steps=sum(len(part.usage.iterations or ()) for part in parts),
+        continuations=len(parts) - 1,
+    )
+
+
+def _characters(value: object) -> int:
+    """How many characters of text are anywhere inside a result."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, dict):
+        return sum(_characters(one) for one in value.values())
+    if isinstance(value, list):
+        return sum(_characters(one) for one in value)
+    return 0
 
 
 def _searches(usage: object) -> int:

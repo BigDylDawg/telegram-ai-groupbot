@@ -22,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from telegram import Bot, Chat, InputMediaDocument, InputMediaPhoto, Message, Update, User
 from telegram.constants import ChatAction, ChatType, FileSizeLimit, MessageEntityType, ParseMode
-from telegram.error import BadRequest, TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError
 from telegram.ext import ContextTypes
 
 from gptbot.chat import changelog as changes
@@ -37,6 +37,7 @@ from gptbot.chat.persona import voice as persona_voice
 from gptbot.chat.receipts import Receipts, link_base
 from gptbot.chat.session import QuotedMessage
 from gptbot.chat.tokens import estimate_tokens
+from gptbot.chat.unsent import Unsent, notice
 from gptbot.core import identity
 from gptbot.core.albums import Album, Albums
 from gptbot.core.attachments import (
@@ -71,7 +72,13 @@ from gptbot.db.session import Database
 from gptbot.llm import names
 from gptbot.llm.catalogue import Catalogue
 from gptbot.llm.chain import ModelChain, without_last_copies
-from gptbot.llm.claude import FETCH_TOOL_NAME, MAX_FILE_BYTES, MAX_FILES, ClaudeClient, SandboxFile
+from gptbot.llm.claude import (
+    FETCH_TOOL_NAME,
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    ClaudeClient,
+    SandboxFile,
+)
 from gptbot.llm.claude_models import CHAT_EFFORTS, ClaudeModel
 from gptbot.llm.client import Message as ApiMessage
 from gptbot.llm.documents import document_part, text_of
@@ -79,6 +86,7 @@ from gptbot.llm.drawing import Order, without_note
 from gptbot.llm.errors import (
     CatalogueUnavailable,
     LLMError,
+    LLMFileTooBig,
     LLMOutOfFunds,
     LLMQuotaExhausted,
     LLMUnavailable,
@@ -2651,9 +2659,9 @@ async def _send_files(
 ) -> list[tuple[str, int | None]]:
     """Send what code execution wrote for the answer, after the turn is on record.
 
-    Phase 20, PROJECT_PLAN.md 5.11. The reply is already on screen, so a
-    failure is logged and never shown: an apology under a good answer is
-    worse than a missing chart. An image goes as a photo; anything else, or a
+    Phase 20, PROJECT_PLAN.md 5.11. One that does not arrive is said so in a
+    single message after the rest (chat/unsent.py), and logged: until
+    2026-12-17 it was only logged. An image goes as a photo; anything else, or a
     photo Telegram refuses, as a document. At most MAX_FILES, the first
     written, each downloaded before any is sent. Deleting is `_sandbox`'s
     job, not this one's. The file's name is the model's, so it is not logged.
@@ -2668,10 +2676,12 @@ async def _send_files(
 
     `caption` (HTML) goes on the first file that lands: the model tag, on a
     reply that is only files. `typing` is stopped first, since such a reply
-    sent no message to clear it. Returns each file that landed, by name and
-    the message it is in.
+    sent no message to clear it. Returns each file by name and the message it
+    is in, None for one that did not arrive: it is still in the sandbox, so
+    being asked for it again finds it.
     """
     landed: list[tuple[str, int | None]] = []
+    unsent: list[Unsent] = []
     client = bot_data.get(CLAUDE_KEY)
     if not files or not isinstance(client, ClaudeClient):
         return landed
@@ -2683,21 +2693,49 @@ async def _send_files(
     for file_id in files[:MAX_FILES]:
         try:
             made.append(await client.download(file_id))
-        except LLMError as exc:
+        except LLMFileTooBig as exc:
+            unsent.append(Unsent(name=exc.name, size=exc.size))
             log.warning("code_file_failed", chat_id=message.chat_id, error=str(exc)[:200])
-    if not made:
-        return landed
+        except LLMError as exc:
+            unsent.append(Unsent())
+            log.warning("code_file_failed", chat_id=message.chat_id, error=str(exc)[:200])
     photos = [one for one in made if _is_photo(one)]
     documents = [one for one in made if not _is_photo(one)]
-    kinds = (photos, documents) if _is_photo(made[0]) else (documents, photos)
+    kinds = (photos, documents) if made and _is_photo(made[0]) else (documents, photos)
     for group in kinds:
         # An album is one upload, so together its files keep to one file's limit.
         if len(group) > 1 and sum(len(one.data) for one in group) <= MAX_FILE_BYTES:
-            caption = await _send_album(message, group, caption, landed)
+            caption = await _send_album(message, group, caption, landed, unsent)
             continue
         for one in group:
-            caption = await _send_file(message, one, caption, landed)
-    return landed
+            caption = await _send_file(message, one, caption, landed, unsent)
+    if unsent:
+        await _say_unsent(message, unsent, caption)
+    return landed + [(one.name, None) for one in unsent if one.name]
+
+
+async def _say_unsent(message: Message, unsent: list[Unsent], caption: str | None) -> None:
+    """Tell the chat which files did not arrive. Never raises: the answer is already there.
+
+    `caption` is the model tag of a reply that was only files, when none landed
+    to carry it.
+    """
+    text = notice(unsent, MAX_FILE_BYTES)
+    try:
+        if caption:
+            await reply(message, f"{text}\n\n{caption}", parse_mode=ParseMode.HTML)
+        else:
+            await reply(message, text)
+    except TelegramError as exc:
+        log.warning("unsent_not_told", chat_id=message.chat_id, error=str(exc)[:200])
+        return
+    log.info("unsent_told", chat_id=message.chat_id, files=len(unsent))
+
+
+def _lost(made: SandboxFile, exc: TelegramError) -> Unsent:
+    """A file whose send failed. A BadRequest is an answer; another NetworkError may have landed."""
+    unsure = isinstance(exc, NetworkError) and not isinstance(exc, BadRequest)
+    return Unsent(name=made.name, unsure=unsure)
 
 
 def _is_photo(made: SandboxFile) -> bool:
@@ -2710,6 +2748,7 @@ async def _send_album(
     group: list[SandboxFile],
     caption: str | None,
     landed: list[tuple[str, int | None]],
+    unsent: list[Unsent],
 ) -> str | None:
     """Send `group`, all of one kind, as one album. The caption still to place, if any.
 
@@ -2736,9 +2775,10 @@ async def _send_album(
             "code_album_refused", chat_id=message.chat_id, files=len(group), error=str(exc)[:200]
         )
         for one in group:
-            caption = await _send_file(message, one, caption, landed)
+            caption = await _send_file(message, one, caption, landed, unsent)
         return caption
     except TelegramError as exc:
+        unsent.extend(_lost(one, exc) for one in group)
         log.warning("code_file_failed", chat_id=message.chat_id, error=str(exc)[:200])
         return caption
     for one, carrier in zip(group, sent, strict=False):
@@ -2753,6 +2793,7 @@ async def _send_file(
     made: SandboxFile,
     caption: str | None,
     landed: list[tuple[str, int | None]],
+    unsent: list[Unsent],
 ) -> str | None:
     """Send one file, a photo as a document if refused. The caption still to place, if any."""
     kind = "photo" if _is_photo(made) else "document"
@@ -2770,6 +2811,7 @@ async def _send_file(
             kind = "document"
             sent = await reply_document(message, made.data, filename=made.name, caption=caption)
     except TelegramError as exc:
+        unsent.append(_lost(made, exc))
         log.warning("code_file_failed", chat_id=message.chat_id, error=str(exc)[:200])
         return caption
     landed.append((made.name, sent.message_id))
