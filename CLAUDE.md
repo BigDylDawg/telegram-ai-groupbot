@@ -708,6 +708,18 @@ If a change makes one of these tests fail, the change is wrong.
   `CLAUDE_MAX_TOKENS_CEILING` of room with it; `high` was barely more than
   medium on Opus 5.5. Open to anyone allowlisted. Claude entries only; never a
   chime or `/compare`. Logged `think_hard`, never the text.
+- **Claude says where, the bot draws** (Phase 49, PROJECT_PLAN.md 5.36,
+  `MARK_PHOTOS`, off by default, `llm/markup.py`, `core/markup.py`).
+  `mark_photo` is offered to Claude entries only, after every other function and
+  whether or not there is a photo, so the cached tool list holds still, and it is
+  bare. The box comes in pixels of the photo as the model saw it (`seen_size`:
+  4.7 and later see 2,576 pixels, 4.5 and 4.6 see 1,568); never ask for
+  fractions, which it is worse at. Drawn on this host from checked numbers, never
+  in the sandbox, which would keep a member's photo 30 days. That is not the
+  model's code running here, and it must not become so. The call carries the
+  reply, so a marked photo ends the turn (`_ToolOutcome.said`). It writes no
+  `image` row, which would use up one of the day's pictures. Logged
+  `photo_marked`, counts only.
 - **A whole Claude reply is waited for by its room** (`ClaudeClient._patience`,
   2026-12-17): 60 seconds plus `max_tokens` at 30 a second, 600 at most. A flat
   120 would lose a long `/compare` answer or chime, billed and in no total. Do not
@@ -1802,8 +1814,9 @@ If a change makes one of these tests fail, the change is wrong.
    counts would be confidently wrong. Estimate from a characters-per-token
    ratio calibrated against the `usage` block the API returns, and treat the
    estimate as approximate.
-3. **No process pool.** There is no matplotlib and no rendering here, so the
-   pool machinery and its constraints do not apply.
+3. **No process pool.** There is no matplotlib here. The one thing rendered,
+   the marks on a photo (Phase 49), is a fraction of a second of Pillow and runs
+   in a thread.
 
 ## Wiring changes need a routing test
 

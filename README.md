@@ -319,6 +319,7 @@ them removed the bot runs on a single free model and reads no images.
 | `REPLY_FOLD` | `false` | In a group, fold a long answer's tail into a quote collapsed until tapped. Turn on after a test send |
 | `RICH_MATH` | `false` | Send a reply that contains maths as a Telegram rich message, so formulas render |
 | `RICH_REPLIES` | `false` | Send a reply with a table, or too long for one message, as one rich message, and both `/compare` answers as one |
+| `MARK_PHOTOS` | `false` | Let Claude circle, box, label or point at things in a photo somebody sends or replies to, and send it back marked |
 | `PROGRESS_LINES` | `false` | Say what a slow streamed reply is doing ("Running code...") once it has been silent for about six seconds |
 | `LOG_LEVEL`, `LOG_JSON` | `INFO`, `false` | Logging |
 | `DATABASE_URL`, `HEALTH_PORT`, `TZ` | | Leave as shipped when running in Docker |
@@ -966,6 +967,17 @@ searches or reads a page says so ("Running code (step 2)...") after about six
 seconds, in a message the answer then replaces. The trade-off is the
 notification: it comes with that line, and the finished answer arrives without
 one. Off by default, when a slow reply shows "typing" alone.
+
+### Marking up a photo
+
+With `MARK_PHOTOS=true`, send a photo, or reply to one, and ask for something in
+it to be circled, boxed, labelled or pointed at ("circle the typo", "which one
+is the fuse? point at it"). Claude says where and the bot draws it, so the photo
+is not repainted by an image model and does not count towards the day's
+pictures. The marked photo and its reply come from one request. Only Claude is
+offered this, so it does nothing when another model leads the reply. Places are
+close, not exact: in testing every mark was centred within four pixels of the
+thing, on invented scenes up to 2560 pixels wide.
 
 ### Asking for more thought
 

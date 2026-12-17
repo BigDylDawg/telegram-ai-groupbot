@@ -3138,6 +3138,54 @@ class ClaudeProbe:
             f"{run['run']}: ${run['cost_usd']}" for run in runs
         )
 
+    async def check_marks(self) -> None:
+        """The head calls mark_photo with a box in the photo's own pixels (Phase 49)."""
+        check = self.add(
+            Check("anthropic_marks", "the head points at a thing in a photo to within 2% of it")
+        )
+        import io
+
+        from PIL import Image, ImageDraw
+
+        from gptbot.llm.claude import claude_tools, to_claude
+        from gptbot.llm.markup import MARK_TOOL, mark_request
+        from gptbot.llm.search import ToolCall
+
+        there = (820, 540, 960, 640)
+        scene = Image.new("RGB", (1280, 960), (120, 160, 110))
+        ImageDraw.Draw(scene).ellipse(there, fill=(200, 30, 30))
+        out = io.BytesIO()
+        scene.save(out, "PNG")
+        url = "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+        content = [
+            {"type": "text", "text": "Circle the red thing in this photo."},
+            {"type": "image_url", "image_url": {"url": url}},
+        ]
+        _, turns = to_claude([{"role": "user", "content": content}], cache_ttl="5m")
+        message, status, error, elapsed = await self.create(
+            model=self.head,
+            max_tokens=SAFE_MAX_TOKENS,
+            tools=claude_tools([MARK_TOOL]),
+            output_config={"effort": "medium"},
+            messages=turns,
+        )
+        if message is None:
+            check.confirmed = None
+            check.detail = {"status": status, "error": error}
+            check.note = f"HTTP {status}: {error}"
+            return
+        calls = [
+            ToolCall(id=block.id, name=block.name, arguments=json.dumps(block.input))
+            for block in message.content
+            if block.type == "tool_use"
+        ]
+        asked = mark_request(calls)
+        box = asked.marks[0].box if asked is not None and asked.marks else None
+        off = max(abs(a - b) for a, b in zip(box, there, strict=True)) if box else None
+        check.confirmed = off is not None and off <= 0.02 * 1280
+        check.detail = {"box": box, "drawn": there, **self.summary(message, elapsed)}
+        check.note = f"asked for {box}, drawn at {there}"
+
     async def check_drawing_browser(self) -> None:
         """The browser llm/drawing.py draws with is still in the sandbox. Anthropic
         does not list it among the sandbox's libraries, so nothing promises it."""
@@ -3921,6 +3969,7 @@ async def main(only: set[str] | None = None) -> int:
                         (claude.check_turn_notes, "anthropic_turn_notes"),
                         (claude.check_code_execution, "anthropic_code_execution"),
                         (claude.check_drawing_browser, "anthropic_drawing_browser"),
+                        (claude.check_marks, "anthropic_marks"),
                         (claude.check_search_location, "anthropic_search_location"),
                         (claude.check_fetch_citations, "anthropic_fetch_citations"),
                         (claude.check_cache_diagnostics, "anthropic_cache_diagnostics"),

@@ -138,6 +138,8 @@ RICH_REPLIES_KEY = "rich_replies"
 PROGRESS_KEY = "progress_lines"
 # The Claude effort "think hard" asks for, None when off (Phase 48).
 THINK_HARD_KEY = "think_hard_effort"
+# Whether Claude may mark up a photo somebody sent (Phase 49, MARK_PHOTOS).
+MARKS_KEY = "mark_photos"
 VISION_KEY = "vision_models"
 CATALOGUE_KEY = "catalogue"
 FLEX_KEY = "flex_routes"
@@ -2103,6 +2105,9 @@ def _offer_tools(chain: ModelChain, bot_data: dict[str, Any], turn: _Turn) -> Mo
         elif isinstance(cap, int) and turn.images_today >= cap:
             withheld = "limit"
         chain = chain.with_images(images, listing.tool_models(), withheld=withheld)
+    if bot_data.get(MARKS_KEY):
+        # Past the budget too: the bot draws the marks itself.
+        chain = chain.with_marks()
     return chain
 
 
@@ -2157,23 +2162,26 @@ async def _send_image(
 ) -> None:
     """Record what the picture cost, then send it as a reply to the message.
 
+    A photo the bot only drew marks on cost nothing, so it has no row.
+
     Recorded first, because it was billed whatever happens next: a photo that
     Telegram refuses still counts against the budget and the day's cap. A
     refusal propagates, so the turn fails with nothing stored, rather than an
     answer arriving that talks about a picture nobody received.
     """
-    database = cast(Database, bot_data[DB_KEY])
-    async with database.session() as db:
-        await usage.record(
-            db,
-            chat_id=message.chat_id,
-            model=image.model,
-            prompt_tokens=image.prompt_tokens,
-            completion_tokens=image.completion_tokens,
-            cost=image.cost,
-            streamed=False,
-            kind=IMAGE,
-        )
+    if not image.marked:
+        database = cast(Database, bot_data[DB_KEY])
+        async with database.session() as db:
+            await usage.record(
+                db,
+                chat_id=message.chat_id,
+                model=image.model,
+                prompt_tokens=image.prompt_tokens,
+                completion_tokens=image.completion_tokens,
+                cost=image.cost,
+                streamed=False,
+                kind=IMAGE,
+            )
     # The picture is the first message of the reply, so it clears the indicator.
     await typing.stop()
     await reply_photo(message, image.data)
@@ -2182,6 +2190,7 @@ async def _send_image(
         chat_id=message.chat_id,
         model=image.model,
         edit=image.edited,
+        marked=image.marked,
         size_bytes=len(image.data),
         cost_usd=image.cost,
     )

@@ -88,6 +88,7 @@ from gptbot.llm.errors import (
     LLMRefused,
 )
 from gptbot.llm.image import ImageRequest
+from gptbot.llm.markup import MARK_TOOL_NAME
 from gptbot.llm.pdf_links import MAX_LINKED_PDF_PAGES, MEASURE_PROMPT
 from gptbot.llm.providers import claude_entry, claude_model_id, is_claude
 from gptbot.llm.reminder import REMINDER_TOOL_NAME
@@ -191,7 +192,7 @@ MAX_FILES = 4
 # tools: riding on it alone would put link reading and code execution, and
 # their cost and data, on turns that never had them. read_changelog (Phase 36)
 # is offered as widely, for the same reason.
-_BARE_FUNCTIONS = frozenset({REMINDER_TOOL_NAME, CHANGELOG_TOOL_NAME})
+_BARE_FUNCTIONS = frozenset({REMINDER_TOOL_NAME, CHANGELOG_TOOL_NAME, MARK_TOOL_NAME})
 
 
 def carries_server_tools(functions: Sequence[str]) -> bool:

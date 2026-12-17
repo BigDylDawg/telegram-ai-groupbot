@@ -294,6 +294,9 @@ class Settings(BaseSettings):
     # a page) once it has been silent for a few seconds (Phase 47). Off, the
     # chat shows "typing" alone, as before.
     progress_lines: bool = False
+    # Let Claude circle, box, label or point at things in a photo somebody sends
+    # or replies to (Phase 49). Drawn here, so it costs no more than the reply.
+    mark_photos: bool = False
     database_url: str = "sqlite+aiosqlite:///data/gptbot.db"
     log_level: str = "INFO"
     log_json: bool = False

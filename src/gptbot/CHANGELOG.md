@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.7
+
+- Send a photo, or reply to one, and ask me to circle, box, label or point at something in it. I send it back marked.
+
 ## 2026.12.17.6
 
 - "think hard" also works when you mention me after it.

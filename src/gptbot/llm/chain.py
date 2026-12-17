@@ -34,9 +34,12 @@ import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
 
-from gptbot.llm import drawing, generations
+from gptbot.chat.defuse import defuse
+from gptbot.core.markup import MarkError, mark_up
+from gptbot.llm import drawing, generations, markup
 from gptbot.llm.billed import Billed, SpendSink
 from gptbot.llm.budget import CLAUDE_MAX_TOKENS_CEILING, clamp, widen
 from gptbot.llm.changelog import (
@@ -94,6 +97,7 @@ from gptbot.llm.image import (
 )
 from gptbot.llm.image import failed_block as image_failed_block
 from gptbot.llm.limits import batch_models
+from gptbot.llm.markup import MARK_TOOL, MARK_TOOL_NAME
 from gptbot.llm.providers import is_claude
 from gptbot.llm.reminder import (
     REMINDER_TOOL,
@@ -230,6 +234,8 @@ class _ToolOutcome:
     # The function that was only a look-up, so the model may still call one of
     # the others. None when the answer comes next.
     looked_up: str | None = None
+    # The reply itself, when the call carried it: nothing is asked after it.
+    said: str | None = None
 
 
 class ModelChain:
@@ -265,6 +271,7 @@ class ModelChain:
         workspace: str | None = None,
         drawer: Drawer | None = None,
         used: frozenset[str] = frozenset(),
+        marks: bool = False,
         spend: SpendSink | None = None,
     ) -> None:
         if not chain:
@@ -337,6 +344,8 @@ class ModelChain:
         # Functions this turn has already run, so offers no more: history
         # search, on the view that goes on after it (_having_used).
         self._used = used
+        # Whether Claude entries may mark up a photo (llm/markup.py, Phase 49).
+        self._marks = marks
         # Told what each attempt that gave no answer cost (llm/billed.py).
         # Shared by every view, like the walls.
         self._spend = spend
@@ -576,6 +585,14 @@ class ModelChain:
         """
         return self._derive(self._chain, tool_capable=frozenset(tool_capable), changelog=reader)
 
+    def with_marks(self) -> ModelChain:
+        """A view that lets a Claude entry mark up a photo in the turn (Phase 49).
+
+        Offered last, so every other function keeps its place in the cached
+        prefix, and photo or not, so the list does not change between turns.
+        """
+        return self._derive(self._chain, marks=True)
+
     def reading_files(self, file_capable: frozenset[str]) -> ModelChain:
         """A view that sends a PDF on the turn whole to the models that can read one.
 
@@ -672,9 +689,8 @@ class ModelChain:
         """A view of this chain that asks Claude entries for `effort`.
 
         A chat's own /effort, for its replies (Phase 42). A model that does
-        not take the level is sent the nearest it does (ClaudeClient). It is
-        part of what the prompt cache is kept under, so a change costs the
-        chat one uncached prompt.
+        not take the level is sent the nearest it does (ClaudeClient). The
+        prompt cache is read whatever the level (probed 2026-12-17).
         """
         return self._derive(self._chain, claude_effort=effort)
 
@@ -714,6 +730,7 @@ class ModelChain:
         workspace: str | None = None,
         drawer: Drawer | None = None,
         used: frozenset[str] | None = None,
+        marks: bool | None = None,
     ) -> ModelChain:
         """A sibling over `chain`, sharing the client and carrying every setting.
 
@@ -752,6 +769,7 @@ class ModelChain:
             workspace=workspace if workspace is not None else self._workspace,
             drawer=drawer if drawer is not None else self._drawer,
             used=used if used is not None else self._used,
+            marks=marks if marks is not None else self._marks,
             spend=self._spend,
         )
 
@@ -806,8 +824,11 @@ class ModelChain:
             # After those, before set_reminder (Phase 36).
             tools.append(CHANGELOG_TOOL)
         if self._reminders is not None:
-            # Last of all, for the same reason (Phase 33).
+            # Last of those, for the same reason (Phase 33).
             tools.append(REMINDER_TOOL)
+        if self._marks and all(is_claude(model) for model in models):
+            # After even that (Phase 49).
+            tools.append(MARK_TOOL)
         if whole:
             return tools
         return [tool for tool in tools if tool["function"]["name"] not in self._used]
@@ -858,6 +879,14 @@ class ModelChain:
         )
         if outcome is None:
             return first
+        if outcome.said is not None:
+            return replace(
+                first,
+                text="\n\n".join(part for part in (first.text, outcome.said) if part),
+                tool_calls=(),
+                image=outcome.image,
+                finish_reason="stop",
+            )
 
         rest = self._having_used(outcome.looked_up) if outcome.looked_up else None
         try:
@@ -1182,6 +1211,10 @@ class ModelChain:
             # The answer continues the same message, so it starts a paragraph
             # rather than running on from the line before the call.
             yield ContentDelta("\n\n")
+        if outcome.said is not None:
+            yield ContentDelta(outcome.said)
+            yield replace(first, tool_calls=(), finish_reason="stop")
+            return
         prior = combined_usage(first.tokens, outcome.spent)
         rest = self._having_used(outcome.looked_up) if outcome.looked_up else None
         following: AsyncIterator[ContentDelta | Working | ImageReady | StreamFinished] = (
@@ -1958,6 +1991,8 @@ class ModelChain:
             offered.add(CHANGELOG_TOOL_NAME)
         if self._reminders is not None:
             offered.add(REMINDER_TOOL_NAME)
+        if self._marks and any(is_claude(model) for model in self._chain):
+            offered.add(MARK_TOOL_NAME)
         return offered - self._used
 
     def _wanted_kind(self, calls: Sequence[ToolCall]) -> str | None:
@@ -2039,6 +2074,8 @@ class ModelChain:
             return await self._set_reminder(wanted, messages, model=model, provider=provider)
         if wanted[0].name == CHANGELOG_TOOL_NAME and self._changelog is not None:
             return self._read_changelog(wanted, messages, model=model, provider=provider)
+        if wanted[0].name == MARK_TOOL_NAME:
+            return await self._mark_photo(wanted, messages, model=model)
         request = image_request(wanted)
         if request is None:
             return None
@@ -2367,6 +2404,55 @@ class ModelChain:
             elapsed_ms=self._elapsed_ms(began),
         )
         return image, made_block()
+
+    async def _mark_photo(
+        self, calls: Sequence[ToolCall], messages: list[Message], *, model: str | None
+    ) -> _ToolOutcome:
+        """Draw what the model pointed at on the photo it was shown (Phase 49). Never raises.
+
+        The call carries the reply, so a marked photo ends the turn. Anything
+        else is asked about again, as a picture that failed is.
+        """
+        request = markup.mark_request(calls)
+        photos = markup.photos_in(messages)
+        url = photos.get(request.photo) if request is not None else None
+        if url is None and len(photos) == 1:
+            url = next(iter(photos.values()))
+        image: GeneratedImage | None = None
+        block = markup.failed_block()
+        if request is not None and url is not None and request.marks:
+            try:
+                data = await asyncio.to_thread(
+                    mark_up,
+                    markup.photo_bytes(url),
+                    request.marks,
+                    partial(markup.seen_size, model=model or self.primary),
+                )
+            except (MarkError, ValueError) as exc:
+                log.warning("photo_not_marked", error=str(exc)[:200])
+            else:
+                image = GeneratedImage(
+                    data=data,
+                    media_type="image/jpeg",
+                    model=model or self.primary,
+                    prompt=defuse(markup.described(request)),
+                    edited=True,
+                    marked=True,
+                )
+                block = markup.sent_block()
+        # Counts, never what was marked: it is made of what people said.
+        log.info(
+            "photo_marked",
+            drawn=image is not None,
+            marks=len(request.marks) if request is not None else 0,
+            photos=len(photos),
+        )
+        return _ToolOutcome(
+            messages=with_results(self._lean(messages), block),
+            image=image,
+            kept=self._kept(messages, block, model),
+            said=request.caption or None if request is not None and image is not None else None,
+        )
 
     def _drawn_by_code(self, request: ImageRequest, withheld: Withheld, *, edit: bool) -> str:
         """Have Claude draw what the image model cannot be paid for; the note for the answer.

@@ -67,6 +67,8 @@ NOTES: tuple[str, ...] = (
     "A web search for",
     "Web searches for",
     "The picture was made",
+    "The marked photo",
+    "The photo could not be marked",
     "The picture is being drawn",
     "The picture this asked for",
     "No new picture was started",

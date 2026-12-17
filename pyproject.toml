@@ -17,6 +17,7 @@ dependencies = [
     "alembic>=1.13",
     "pypdf>=6.16.2",
     "anthropic>=2.3",
+    "pillow>=12",
 ]
 
 [project.optional-dependencies]

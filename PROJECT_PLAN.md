@@ -3880,6 +3880,32 @@ returned.
 Acceptance: `tests/unit/test_think_hard.py` and the timeout tests in
 `test_claude_client.py`.
 
+### 5.36 Phase 49: marking up a photo
+
+`MARK_PHOTOS`, off by default (`llm/markup.py`, `core/markup.py`,
+`ModelChain.with_marks`).
+
+- Claude entries are offered `mark_photo`, last of the functions, photo or not,
+  so the tool list in the cached prefix does not change between turns. It is
+  bare: it brings no server tools.
+- The call says what to draw (circle, box, arrow, label) and where, in the
+  photo's own pixels, and carries the reply as `caption`. `seen_size` undoes the
+  API's downscaling, which differs by model generation.
+- The bot draws with Pillow, in a thread. Not in Anthropic's sandbox, which
+  would keep a member's photo for up to 30 days with no way to delete it. Only
+  checked numbers and short text reach the drawing, never code.
+- The photo goes out with `caption` after it and no second request. A photo that
+  cannot be marked is answered in words by one.
+- No `usage` row and no part of the day's pictures: no image model ran. History
+  keeps `[picture sent: the photo with marks drawn on it (...)]`.
+
+Measured on Opus 5.5, 2026-12-17: 12 of 12 marks centred within 4 pixels at
+1280x960, 960x1280 and 2560x1440, for $0.015 to $0.036 a turn. Asked what was in
+a picture it called nothing, asked to recolour a car it called `generate_image`.
+The scenes were invented; two stock photos were checked by eye.
+
+Acceptance: `tests/unit/test_markup.py`, `probe.py::check_marks`.
+
 ## 6. Risks
 
 | Risk | Handling |

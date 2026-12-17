@@ -118,6 +118,9 @@ class GeneratedImage:
     cost: float | None = None
     # Whether a photo from the chat went with the request, which makes it an edit.
     edited: bool = False
+    # The chat's own photo with marks drawn on it (llm/markup.py): made here, by
+    # no image model, so it costs nothing and uses up none of the day's pictures.
+    marked: bool = False
 
 
 @dataclass(frozen=True)
