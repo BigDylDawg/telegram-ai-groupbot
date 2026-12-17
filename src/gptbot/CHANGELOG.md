@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.14
+
+- Ask for a look back at a month or a year in a group with its whole history turned on, and I read whole conversations first. I tell fewer things now, and each with what led to it and how it ended. It takes me a little longer.
+
 ## 2026.12.17.13
 
 - In a group with its whole history turned on, ask when someone first showed up or when something was first mentioned, and I find it in one go instead of guessing a year at a time.

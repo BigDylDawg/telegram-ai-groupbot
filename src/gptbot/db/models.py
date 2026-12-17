@@ -45,6 +45,7 @@ UsageKind = Literal[
     "rsvp",
     "birthday",
     "cache_warm",
+    "lookback",
     "failed",
 ]
 REPLY: UsageKind = "reply"
@@ -90,6 +91,9 @@ BIRTHDAY: UsageKind = "birthday"
 # Keeping a chat's Claude cache alive between replies (Phase 44). Billed and
 # counted; nothing was written and nobody saw it.
 CACHE_WARM: UsageKind = "cache_warm"
+# Reading a group's old conversations for a look back (Phase 51, llm/lookback.py).
+# One row for all the readings of one question. Billed and counted; not a reply.
+LOOKBACK: UsageKind = "lookback"
 # A request that was billed and gave no answer (llm/billed.py). Counted by the
 # budget and the credit; not a reply, and not a completion anyone saw.
 FAILED: UsageKind = "failed"

@@ -48,6 +48,8 @@ NOTES: tuple[str, ...] = (
     "The search covered",
     "Counts over every message",
     "The first of all in this chat",
+    "Notes on what was said in this chat",
+    "Telling people about that time",
     "Older messages in this chat",
     "Older messages this person",
     "End of older messages",

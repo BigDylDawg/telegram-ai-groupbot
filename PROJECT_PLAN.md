@@ -4008,6 +4008,15 @@ the past, a Claude model finds it through the `search_history` it already has.
   cut into twelve parts, and each in turn gives its conversation with the most
   people in it, entered at a message from whoever was picked least. Past 45 days
   that is 45 moments and 12,000 tokens.
+- **Reading whole conversations.** Those moments gave a year its punchlines and
+  nothing that led to them. With `ARCHIVE_READER_MODEL` set, a period of 150
+  messages or more is first read in up to twelve parts by that Claude model, at
+  the same time, and the chat's model answers from its notes. A month is read
+  whole; a busy year gives each part the conversations with the most people in
+  them, about a fifth of it. Measured on Haiku 5.5 (2026-12-17):
+  $0.03 to $0.04 and 14 to 19 seconds more, with the answer itself $0.06 to $0.07.
+  Nine claims in the first notes were checked against the messages: the events
+  were real, and a side detail was sometimes given to the wrong person.
 - **Counting.** In code, over every message, with every find: who says a word or a
   phrase and in which years, how much each person wrote, and their longest
   silences, with the first and last time of each. A search limited to some days

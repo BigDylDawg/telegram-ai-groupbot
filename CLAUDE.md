@@ -1331,7 +1331,17 @@ If a change makes one of these tests fail, the change is wrong.
   description says so; everyone else's `HISTORY_TOOL` keeps its bytes. With dates
   and no words, `moments` shares what is read over twelve parts of the time and the
   people in them, 45 moments and 12,000 tokens past 45 days: evenly spaced
-  messages made a year out of whoever wrote most.
+  messages made a year out of whoever wrote most. **A look back is read whole
+  first** (`ARCHIVE_READER_MODEL`, off by default, `llm/lookback.py`): moments of
+  nine messages gave punchlines without what led to them, and longer ones were no
+  better. So up to twelve readings at once, 20,000 tokens each, write notes on
+  whole conversations, and the chat's model answers from those beside a few
+  moments. The reader is Claude with nothing beneath it, its notes are never
+  stored, and a reading that fails leaves the moments. It thinks at low effort in
+  8,000 tokens: at 3,000 and medium, 8 of 12 stopped part way. It sometimes puts a
+  detail on the wrong person, which the notes' header says. How to tell a story of
+  it stands last in the block (`TELLING`); in the header it was ignored. One
+  `usage` row of kind `lookback` for all the readings of a question.
   Dropped before storing: bots, inline bots' words, anything key-shaped
   (`chat/archive.kept_text`). An export is read by `date_unixtime`, never `date`,
   which is the exporter's local time. **Join it to its index with CROSS JOIN,

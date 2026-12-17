@@ -264,6 +264,7 @@ them removed the bot runs on a single free model and reads no images.
 | `ALLOWED_USER_IDS` | empty | People who may use the bot anywhere |
 | `ALLOWED_CHAT_IDS` | empty | Groups whose every member may use the bot |
 | `ARCHIVE_CHAT_IDS` | empty | Groups whose every message is kept for good and can be searched by Claude; see below |
+| `ARCHIVE_READER_MODEL` | empty | A Claude model that reads whole conversations from those groups before a year in review is answered, such as `anthropic:claude-haiku-5-5` (about $0.04 each). Empty answers from short moments |
 | `OWNER_USER_ID` | empty | The operator, who may spend on paid models and switch group features. Unset means nobody holds it |
 | `OWNER_WEEKLY_SUMMARY` | `false` | Send the owner a usage summary of the last 7 days every Monday at 09:00 in `REMINDER_TIMEZONE`. Needs `OWNER_USER_ID` |
 | **Models** | | |
@@ -870,7 +871,10 @@ stays until it ages out.
 put the group on `ARCHIVE_CHAT_IDS` with `/monitor` on. Every message is then
 kept for good, and a Claude model asked about the past can search all of it,
 with a few messages around each match. It can also count: who says a word most,
-who talks most, the longest someone went quiet, or a look back at a year. No other model is sent any of it. Tell
+who talks most, the longest someone went quiet, or a look back at a year. With
+`ARCHIVE_READER_MODEL` set, a look back has a cheaper Claude model read whole
+conversations first, so it can say what led to things and how they ended; it
+takes 15 to 20 seconds longer. No other model is sent any of it. Tell
 the group first: `/help`, `/monitor` and the welcome to new members say so once
 it is on, but people should hear it before it starts. To load what was said
 before, export the chat from Telegram Desktop (JSON, no media) and run

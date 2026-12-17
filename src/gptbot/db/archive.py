@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import math
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -49,6 +50,15 @@ PASSAGES = 14
 # dozen moments of it.
 LONG = dt.timedelta(days=45)
 LONG_PASSAGES = 45
+# A look back over more messages than this has whole conversations read for it.
+READ_FROM = 150
+# One reading: about 20,000 tokens. A message is clipped, and its time and name
+# take some room too.
+PART_CHARS = 50_000
+READ_CLIP = 300
+LINE_CHARS = 16
+# A longer conversation is taken in pieces, or the longest would never fit.
+PIECE = 150
 # The time is cut into this many parts, each with an equal share of what is read.
 SLICES = 12
 # A moment is picked by a message a person would want quoted: not a pasted wall.
@@ -82,6 +92,13 @@ class Matches:
     last: dt.datetime | None = None
     # Moments from a period rather than matches for words.
     period: bool = False
+
+
+@dataclass(frozen=True)
+class Part:
+    """Whole conversations from one part of a period, oldest first."""
+
+    conversations: tuple[tuple[ArchivedMessage, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -328,6 +345,89 @@ async def _spread(
         last=last,
         period=True,
     )
+
+
+async def conversations(
+    session: AsyncSession,
+    chat_id: int,
+    *,
+    before: dt.datetime,
+    since: dt.date | None,
+    until: dt.date | None,
+) -> tuple[Part, ...]:
+    """The conversations to read whole, in up to SLICES parts; none when little was said."""
+    where, values = _bounds(chat_id, (), since, until, before)
+    out = await _opted_out(session, chat_id)
+    if out:
+        where += f" AND a.user_id NOT IN ({', '.join(str(int(user)) for user in out)})"
+    found = await session.execute(
+        text(
+            "SELECT a.id, a.user_id, unixepoch(a.sent_at), length(a.text) "  # noqa: S608
+            f"FROM archive AS a WHERE {where} ORDER BY a.sent_at, a.id"
+        ),
+        values,
+    )
+    rows = [(int(row[0]), int(row[1]), int(row[2]), int(row[3])) for row in found]
+    if len(rows) < READ_FROM:
+        return ()
+    parts = []
+    for chosen in await asyncio.to_thread(readings, rows):
+        wanted = [one for said in chosen for one in said]
+        kept: dict[int, ArchivedMessage] = {}
+        # SQLite takes a limited number of values in one statement.
+        for start in range(0, len(wanted), 500):
+            batch = select(ArchivedMessage).where(
+                ArchivedMessage.id.in_(wanted[start : start + 500])
+            )
+            kept |= {row.id: row for row in (await session.execute(batch)).scalars()}
+        parts.append(
+            Part(tuple(tuple(kept[one] for one in said if one in kept) for said in chosen))
+        )
+    return tuple(parts)
+
+
+def readings(rows: Sequence[tuple[int, int, int, int]]) -> list[list[list[int]]]:
+    """Which messages to read, by part and conversation: (id, user, second, length), oldest first.
+
+    When it all fits, the parts are equal in size and everything is read. When
+    it does not they are equal in time, so a busy December is not the year, and
+    each takes the conversations with the most people and the most said.
+    """
+
+    def size(said: Sequence[tuple[int, int, int, int]]) -> int:
+        return sum(min(row[3], READ_CLIP) + LINE_CHARS for row in said)
+
+    pieces: list[list[tuple[int, int, int, int]]] = []
+    for row in rows:
+        last = pieces[-1] if pieces else None
+        if last is None or row[2] - last[-1][2] > AROUND.total_seconds() or len(last) == PIECE:
+            pieces.append([row])
+        else:
+            last.append(row)
+    total = size(rows)
+    # Nine tenths full, since a conversation is not split to fill a part.
+    count = math.ceil(total / (PART_CHARS * 0.9))
+    whole = count <= SLICES
+    count = min(count, SLICES)
+    start, span = rows[0][2], max(rows[-1][2] - rows[0][2], 1)
+    slices: list[list[list[tuple[int, int, int, int]]]] = [[] for _ in range(count)]
+    passed = 0
+    for said in pieces:
+        share = passed * count // total if whole else (said[0][2] - start) * count // span
+        slices[min(count - 1, share)].append(said)
+        passed += size(said)
+    chosen: list[list[list[int]]] = []
+    for part in slices:
+        # Everything, or what fits: a part that is all read may run a little over.
+        room, taken = (total if whole else PART_CHARS), []
+        for said in sorted(part, key=lambda one: -len({row[1] for row in one}) * len(one)):
+            if (needed := size(said)) <= room:
+                room -= needed
+                taken.append(said)
+        taken.sort(key=lambda said: said[0][2])
+        if taken:
+            chosen.append([[row[0] for row in said] for said in taken])
+    return chosen
 
 
 def moments(rows: Sequence[tuple[int, int, int, int]], count: int) -> list[int]:

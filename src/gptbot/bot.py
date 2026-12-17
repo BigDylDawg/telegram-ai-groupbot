@@ -69,6 +69,7 @@ from gptbot.llm.client import OpenRouterClient
 from gptbot.llm.errors import CatalogueUnavailable, LLMError
 from gptbot.llm.flex import FlexRoutes, read_routes
 from gptbot.llm.image import ImageGeneration
+from gptbot.llm.lookback import Reader
 from gptbot.llm.pricewatch import watch as watch_prices
 from gptbot.llm.pricewatch import watched
 from gptbot.llm.search import WebSearch
@@ -519,6 +520,8 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
         spend=failed_spend,
     )
     application.bot_data[chat.CHAIN_KEY] = chain
+    if settings.archive_reader_model:
+        application.bot_data[archive.READER_KEY] = Reader(chain, settings.archive_reader_model)
     if settings.chime_check_model:
         # Built from the reply chain, so it shares the client and the credit
         # wall: a reply that finds the credit spent stops the check trying too.
@@ -828,6 +831,7 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
         image_model=image_model or None,
         image_daily_cap=settings.llm_image_daily_cap,
         drawing_model=settings.llm_drawing_model or None,
+        archive_reader_model=settings.archive_reader_model or None,
         drawing_daily_cap=settings.llm_drawing_daily_cap,
     )
     return application

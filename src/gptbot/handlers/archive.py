@@ -18,15 +18,19 @@ from gptbot.chat import archive as shown
 from gptbot.chat import recall as recollection
 from gptbot.chat.receipts import Receipts
 from gptbot.core import identity
-from gptbot.db import archive, chatter, preferences, recall
+from gptbot.db import archive, chatter, preferences, recall, usage
+from gptbot.db.models import LOOKBACK
 from gptbot.db.session import Database
 from gptbot.llm.history import HistoryRequest, HistorySearch
+from gptbot.llm.lookback import Reader
 from gptbot.log import get_logger
 
 log = get_logger(__name__)
 
 # ARCHIVE_CHAT_IDS, as a frozenset. A supergroup move swaps an ID in it.
 ARCHIVE_CHATS_KEY = "archive_chat_ids"
+# What reads whole conversations for a look back (llm/lookback.py), when one is set.
+READER_KEY = "archive_reader"
 
 
 def archived(bot_data: dict[str, Any], chat_id: int) -> bool:
@@ -179,6 +183,59 @@ def searcher(
                     lines.append(shown.quiet(gaps, called))
         return lines
 
+    async def look_back(
+        parts: tuple[archive.Part, ...], called: dict[int, str], count: int
+    ) -> tuple[str | None, bool]:
+        """Notes on what happened in `parts`, and whether every part has some.
+
+        Outside any database session, since it takes 10 to 20 seconds. One
+        usage row for all of it, written whatever came of the notes.
+        """
+        reader = bot_data.get(READER_KEY)
+        if not parts or not isinstance(reader, Reader):
+            return None, False
+        sent = [shown.transcript(part, called) for part in parts]
+        written = await reader.read(sent)
+        done = [completion for completion in written if completion is not None]
+        read = sum(len(said) for part in parts for said in part.conversations)
+        log.info(
+            "archive_read",
+            parts=len(parts),
+            failed=len(parts) - len(done),
+            cut_short=sum(one.finish_reason == "length" for one in done),
+            messages=read,
+            of=count,
+            cost_usd=round(sum(one.cost or 0 for one in done), 4),
+        )
+        if done:
+            try:
+                async with database.session() as db:
+                    await usage.record(
+                        db,
+                        chat_id=chat_id,
+                        model=done[0].model or reader.model,
+                        prompt_tokens=sum(one.prompt_tokens for one in done),
+                        completion_tokens=sum(one.completion_tokens for one in done),
+                        cost=(
+                            sum(one.cost or 0 for one in done)
+                            if any(one.cost is not None for one in done)
+                            else None
+                        ),
+                        cached_tokens=sum(one.cached_tokens or 0 for one in done),
+                        cache_write_tokens=sum(one.cache_write_tokens or 0 for one in done),
+                        provider=done[0].provider,
+                        streamed=False,
+                        kind=LOOKBACK,
+                    )
+            except SQLAlchemyError as exc:
+                log.warning("lookback_not_recorded", error=type(exc).__name__)
+        lines = [
+            shown.noted(one.text, cut=one.finish_reason == "length") if one is not None else []
+            for one in written
+        ]
+        told = [(period, said) for (period, _), said in zip(sent, lines, strict=True)]
+        return shown.notes_block(told, read=read, count=count), all(lines)
+
     async def search(request: HistoryRequest) -> str | None:
         words = recollection.terms(request.query) or recollection.plain_words(request.query)
         async with database.session() as db:
@@ -248,7 +305,17 @@ def searcher(
                         users=whose,
                     )
                     openings += [opening] if opening is not None else []
-        long = found.period and len(found.passages) > archive.PASSAGES
+            called = shown.names(labels)
+            # A look back over everyone's messages, not one person's or a word's.
+            parts = (
+                await archive.conversations(
+                    db, chat_id, before=before, since=request.since, until=request.until
+                )
+                if found.period and not users and READER_KEY in bot_data
+                else ()
+            )
+        notes, all_read = await look_back(parts, called, found.count)
+        long = not all_read and found.period and len(found.passages) > archive.PASSAGES
         cap = shown.LONG_TOKEN_CAP if long else shown.TOKEN_CAP
         start = receipts.next_number if receipts is not None else 1
         opened, first_marks = shown.firsts(openings, topic, start=start)
@@ -268,13 +335,14 @@ def searcher(
             passages=len(marks),
             said=bool(said),
         )
-        parts = [part for part in (said, passages) if part]
+        pieces = [piece for piece in (said, passages) if piece]
         reach = shown.covered(
             first,
             limited=request.since is not None or request.until is not None,
-            matched=bool(parts),
+            matched=bool(pieces),
         )
         told = shown.counts_block(numbers, limited=bool(request.since or request.until))
-        return "\n".join([reach, told, *([opened] if opened else []), *parts])
+        blocks = [reach, told, opened, notes, *pieces, shown.TELLING if notes else None]
+        return "\n".join(block for block in blocks if block)
 
     return search

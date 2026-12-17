@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     # about the past (Phase 51). Each must be on ALLOWED_CHAT_IDS and have
     # /monitor on. Tell the people in one before adding it: PROJECT_PLAN.md 5.39.
     archive_chat_ids: Annotated[set[int], NoDecode] = Field(default_factory=set)
+    # The Claude model that reads whole conversations from those for a year in
+    # review, up to twelve parts of 20,000 tokens, before the chat's own model
+    # answers (llm/lookback.py): $0.04 on anthropic:claude-haiku-5-5. Empty, the
+    # default, answers from short moments alone.
+    archive_reader_model: str = ""
 
     # Who operates this bot, as distinct from who may talk to it. The allowlist
     # is a flat set and says nothing about authority, and the only other notion
@@ -429,6 +434,13 @@ class Settings(BaseSettings):
                     f"anthropic:claude-opus-5-5, got {self.llm_drawing_model!r}"
                 )
             wanted.append(self.llm_drawing_model)
+        if self.archive_reader_model:
+            if not is_claude(self.archive_reader_model):
+                raise ValueError(
+                    f"ARCHIVE_READER_MODEL must be a Claude entry such as "
+                    f"anthropic:claude-haiku-5-5, got {self.archive_reader_model!r}"
+                )
+            wanted.append(self.archive_reader_model)
         has_key = self.anthropic_api_key is not None and bool(
             self.anthropic_api_key.get_secret_value().strip()
         )
@@ -444,7 +456,12 @@ class Settings(BaseSettings):
         """Whether anything is configured to call the Claude API."""
         return any(
             is_claude(model)
-            for model in (*self.model_chain, self.chime_check_model, self.llm_drawing_model)
+            for model in (
+                *self.model_chain,
+                self.chime_check_model,
+                self.llm_drawing_model,
+                self.archive_reader_model,
+            )
         )
 
     @property

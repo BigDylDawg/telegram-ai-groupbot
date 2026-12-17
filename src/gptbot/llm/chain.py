@@ -1217,6 +1217,13 @@ class ModelChain:
 
         if offered and self._wanted_kind(first.tool_calls) == SEARCH_TOOL_NAME:
             yield Working("search")
+        elif (
+            offered
+            and self._archive is not None
+            and (self._wanted_kind(first.tool_calls) == HISTORY_TOOL_NAME)
+        ):
+            # A year in review reads for 10 to 20 seconds (llm/lookback.py).
+            yield Working("history")
         outcome = (
             await self._act_on(
                 first.tool_calls, messages, model=first.model, provider=first.provider
