@@ -4155,3 +4155,34 @@ within the cooldown of a chime, and never on fewer than `CHIME_MIN_MESSAGES`.
 
 A check cost $0.0001 on Haiku 5.5. On 20 invented follow-ups, three times each,
 it was right every time: 11 meant for the bot, 9 not.
+
+### 5.42 Phase 54: a new voice starts as itself
+
+Asked for on 2026-12-18: after a change of persona the bot kept bringing up the ones
+before. The cache was suspected and is not the cause: it is keyed on exact bytes, and
+every first reply after a change read nothing from it. The cause was the history. A
+stored reply did not say which voice gave it, so the new one was sent the old one's
+replies as its own, and explained them: 8 of the 48 replies looked at, about half of
+them unprompted, each voice copying the last one's line about it.
+
+- **Whose.** Each reply is stored with the voice that gave it (`messages.voice`, 0037).
+  Replies from before that are filled in from when the chat's row last changed. Built
+  first as a time on the chat, set when a voice was chosen, and dropped before it
+  shipped: trying a voice and coming back made the chat's own replies another's.
+- **On a turn.** The last 20 messages up to the last reply in another voice go first as
+  one turn of background, that voice's lines as "The bot:", each cut at 600 characters
+  and without the text of a file. Older ones are found by recall, as anything outside
+  the window is.
+- **Elsewhere.** Recalled replies, a quoted one and the lines a chime check sees are
+  marked as given in another voice.
+- **Told.** Not to bring up the other voice or the change, and to be honest if asked.
+
+Turned down: the instruction alone, which leaves the replies reading as its own, and
+clearing the history, which loses a conversation the chat is still having. Both were the
+owner's call, and neither was measured against this. What it does not touch: a running
+joke kept in a remembered fact, or in what members themselves say.
+
+Acceptance: no reply in another voice is sent as an assistant turn; the front of the
+history is the same bytes from one turn to the next; a chat that never changed voice, or
+tried one and came back, is sent exactly what it was; downgrading to 0036 drops only the
+column.

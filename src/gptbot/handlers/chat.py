@@ -34,7 +34,7 @@ from gptbot.chat import recall as recollection
 from gptbot.chat import session as conversation
 from gptbot.chat.defuse import defuse, enclosed, in_label
 from gptbot.chat.depth import asks_to_think_hard
-from gptbot.chat.persona import CUSTOM_KEY, VOICE_KEYS, Character, Custom
+from gptbot.chat.persona import CUSTOM_KEY, VOICE_KEYS, Character, Custom, saved_key, voice_id
 from gptbot.chat.persona import logged as voice_logged
 from gptbot.chat.persona import voice as persona_voice
 from gptbot.chat.receipts import Receipts, link_base
@@ -915,7 +915,12 @@ async def chat_voice(db: AsyncSession, chat_id: int) -> str | Custom | None:
     saved = await personas.by_key(db, chat_id, await preferences.get_persona(db, chat_id))
     if saved is not None:
         # Defused on read too, like a written voice: it never ages out.
-        return Character(text=defuse(saved.text), name=saved.name, card=defuse(saved.card))
+        return Character(
+            text=defuse(saved.text),
+            name=saved.name,
+            card=defuse(saved.card),
+            key=saved_key(saved.id),
+        )
     key = await preferences.effective_persona(db, chat_id, VOICE_KEYS, custom_key=CUSTOM_KEY)
     written = await preferences.custom_voice(db, chat_id) if key == CUSTOM_KEY else None
     return persona_voice(key, written)
@@ -1200,6 +1205,8 @@ async def _answer(
         speaker_wait_ms=round((time.monotonic() - prepared) * 1000),
     )
     chain, pinned = turn.chain, turn.pinned
+    if quote is not None and quote.from_bot and _in_another_voice(message, turn):
+        quote = replace(quote, other_voice=True)
 
     image_url: str | None = None
     document_url: str | None = None
@@ -1334,7 +1341,7 @@ async def _answer(
         floor = _floor(
             message.chat_id, bot_data, turn, turn.past, sent_content, chatter_text=chatter_note.text
         )
-        shown = [row for row in turn.past if floor is not None and row.id >= floor]
+        shown = _sent_whole(turn, floor)
         if not quote.partial and conversation.already_in_history(defuse(quote.text), shown):
             quote = None
             user_content = conversation.render_user_content(prompt, speaker, None)
@@ -1464,6 +1471,7 @@ async def _answer(
                 role="assistant",
                 content=generated.stored,
                 model=generated.served_by,
+                voice=voice_id(turn.persona),
             )
             await _record_usage(
                 db,
@@ -1913,6 +1921,8 @@ async def _compose(
         history_cap=cap,
         held=_window_starts(bot_data).get(chat_id),
     )
+    if composed.before:
+        log.info("voice_changed_before", chat_id=chat_id, messages=composed.before)
     if cap is None and composed.first_id is not None:
         _window_starts(bot_data)[chat_id] = composed.first_id
     if found is not None:
@@ -2005,6 +2015,7 @@ def _with_history(
             cap=recollection.TOKEN_CAP,
             notes_cap=recollection.TOKEN_CAP,
             start=receipts.next_number if receipts is not None else 1,
+            voice=voice_id(turn.persona),
         )
         if receipts is not None:
             receipts.add(found_block.receipts)
@@ -2784,7 +2795,7 @@ async def _note_lost_files(
             if row is None or not row.content.endswith(FILE_NOTE):
                 return  # A /reset landed meanwhile.
             lost = f"{row.content.removesuffix(FILE_NOTE)}{FILE_LOST_NOTE}"
-            await history.replace_reply(db, row.id, lost, model=row.model)
+            await history.replace_reply(db, row.id, lost, model=row.model, voice=row.voice)
     except SQLAlchemyError as exc:
         log.warning("lost_file_not_noted", chat_id=message.chat_id, error=str(exc)[:200])
 
@@ -3036,7 +3047,39 @@ def _shown_already(
         chatter_text=_chatter_for(message, turn, before=message.message_id).text,
     )
     body = enclosed(defuse(text), FILE_END)
-    return floor is not None and any(row.id >= floor and body in row.content for row in turn.past)
+    return any(body in row.content for row in _sent_whole(turn, floor))
+
+
+def _sent_whole(turn: _Turn, floor: int | None) -> list[StoredMessage]:
+    """The history rows this turn sends as they are stored, given where its window starts.
+
+    Not those up to the last reply in another voice, which go shortened.
+    """
+    if floor is None:
+        return []
+    before = conversation.spoken_before(turn.past, turn.persona)
+    return [row for row in turn.past[before:] if row.id >= floor]
+
+
+# How far Telegram's clock, which dates a message, may run ahead of this one.
+# Far shorter than the bot takes over a reply, so never the one before.
+CLOCK_SLACK = dt.timedelta(seconds=2)
+
+
+def _in_another_voice(message: Message, turn: _Turn) -> bool:
+    """Whether the reply of the bot's this message answers was given in another voice.
+
+    Found by time: a stored reply has no Telegram ID, and is stored just after it is sent.
+    """
+    replied = message.reply_to_message
+    if replied is None:
+        return False
+    sent = replied.date - CLOCK_SLACK
+    given = next(
+        (row for row in turn.past if row.role == "assistant" and utc(row.created_at) >= sent),
+        None,
+    )
+    return given is not None and recollection.in_another_voice(given, voice_id(turn.persona))
 
 
 # After a file's text on its turn: whose words those were (chat/defuse.py).
@@ -3417,6 +3460,7 @@ async def _redo(
                 answered.id,
                 redone_content(answered.content, generated),
                 model=generated.served_by,
+                voice=voice_id(turn.persona),
             )
             # Counted either way: the user saw this answer and it was billed.
             # No PDF: a file is never stored, so a redo never has one.
@@ -3892,6 +3936,7 @@ async def chime_in(
             role="assistant",
             content=text,
             model=completion.model,
+            voice=voice_id(turn.persona),
         )
         await chatter.delete(db, row.id)
         kind = CHIME_FOLLOW if following else CHIME

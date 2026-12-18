@@ -307,7 +307,7 @@ class TestDeletingReachesTheIndex:
     async def test_a_retried_reply_is_searched_as_rewritten(self, database: Database) -> None:
         _, answer = await exchange(database, "who won", "the zygomorphic side")
         async with database.session() as db:
-            await history.replace_reply(db, answer, "the other side", model="m")
+            await history.replace_reply(db, answer, "the other side", model="m", voice=None)
         assert await found(database, ["zygomorphic"]) == []
         assert b"zygomorph" not in await self.index_bytes(database)
         assert await found(database, ["other", "side"]) == [("who won", "the other side")]

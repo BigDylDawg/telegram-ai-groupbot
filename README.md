@@ -706,9 +706,13 @@ in full so everyone can see what was written. Once a chat has chosen a voice, a
 request in a message to "act like" something else colours that one reply and
 the chosen voice carries on.
 
+Change the voice and the new one starts as itself: it is shown the last few messages
+from before as background, with the bot's replies marked as given in another voice,
+so it can follow the conversation without taking them for its own.
+
 For a whole character, with facts, habits and limits of its own, write it in a
 `.txt` or `.md` file and send it with `/persona Name` as the caption, or reply to
-the file with that. Up to 12,000 characters, ten to a chat, each a button under
+the file with that. Up to 12,000 characters, fifteen to a chat, each a button under
 `/persona` and kept until its saver or an owner deletes it. The bot's own rules
 still apply: asked sincerely it says it is an AI, it drops the act for someone
 in trouble, and it writes nothing to be passed off as a real person's. With

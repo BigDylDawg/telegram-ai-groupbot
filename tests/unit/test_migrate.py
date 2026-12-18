@@ -741,3 +741,50 @@ async def test_0036_builds_the_table_the_models_do_and_downgrades(tmp_path: Path
     with connect(migrated) as db:
         kept = list(db.execute("select chat_id, persona from chat_preferences order by chat_id"))
     assert kept == [(1, None), (2, "roast")]
+
+
+async def test_0037_says_which_voice_gave_each_reply(tmp_path: Path) -> None:
+    from gptbot.chat.persona import Custom, voice_id
+
+    target = tmp_path / "bot.db"
+    url = url_for(target)
+    await asyncio.to_thread(migrate, url, "0036")
+    with connect(target) as db:
+        db.execute(
+            "insert into chat_preferences"
+            " (chat_id, persona, persona_text, web_search, watch, chime, updated_at)"
+            " values (1, 'roast', null, 1, 0, 0, '2026-12-10 12:00:00.000000'),"
+            " (2, null, null, 0, 0, 0, '2026-12-10 12:00:00.000000'),"
+            " (3, 'custom', 'a pirate', 1, 0, 0, '2026-12-10 12:00:00.000000')"
+        )
+        for chat in (1, 2, 3, 4):
+            db.execute(
+                "insert into messages (chat_id, role, content, created_at) values"
+                " (?, 'assistant', 'old kite', '2026-12-10 11:00:00.000000'),"
+                " (?, 'user', 'hi', '2026-12-10 12:30:00.000000'),"
+                " (?, 'assistant', 'new kite', '2026-12-10 12:30:05.000000')",
+                (chat, chat, chat),
+            )
+        db.commit()
+
+    await upgrade_to_head(url)
+    pirate = voice_id(Custom("a pirate"))
+    with connect(target) as db:
+        rows = db.execute("select chat_id, voice from messages order by id")
+        voices: dict[int, list[str | None]] = {}
+        for chat, voice in rows:
+            voices.setdefault(chat, []).append(voice)
+    assert voices == {
+        1: ["earlier", None, "roast"],
+        2: ["default", None, "default"],
+        3: ["earlier", None, pirate],
+        4: ["default", None, "default"],
+    }
+    # Added without rebuilding the table, which would drop its triggers.
+    assert set(recall_schema(target)) == RECALL_OBJECTS
+
+    await asyncio.to_thread(migrate, url, "0036", down=True)
+    assert "voice" not in columns_of(target, "messages")
+    assert set(recall_schema(target)) == RECALL_OBJECTS
+    with connect(target) as db:
+        assert list(db.execute("select count(*) from messages")) == [(12,)]

@@ -31,6 +31,7 @@ async def append(
     speaker: str | None = None,
     telegram_message_id: int | None = None,
     model: str | None = None,
+    voice: str | None = None,
 ) -> StoredMessage:
     record = StoredMessage(
         chat_id=chat_id,
@@ -39,6 +40,7 @@ async def append(
         speaker=speaker,
         telegram_message_id=telegram_message_id,
         model=model,
+        voice=voice,
     )
     session.add(record)
     return record
@@ -73,7 +75,7 @@ async def find_by_telegram_id(
 
 
 async def replace_reply(
-    session: AsyncSession, message_id: int, content: str, *, model: str | None
+    session: AsyncSession, message_id: int, content: str, *, model: str | None, voice: str | None
 ) -> bool:
     """Swap a stored bot reply for a retried one. False if there is no such reply.
 
@@ -86,6 +88,7 @@ async def replace_reply(
         return False
     record.content = content
     record.model = model
+    record.voice = voice
     # The old reply's words, out of the recall index as well as the row.
     await recall.scrub(session)
     return True

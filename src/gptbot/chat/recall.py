@@ -181,10 +181,29 @@ def excerpt(text: str, words: Sequence[str], limit: int = EXCERPT_CHARS) -> str:
     return f"{CUT + ' ' if start else ''}{body}{' ' + CUT if end < len(flat) else ''}"
 
 
-def line(row: StoredMessage, words: Sequence[str], number: int | None = None) -> str:
+# Whose a reply is when the chat was on another voice then (Phase 54).
+OTHER_VOICE = "The bot, in another voice"
+
+
+def in_another_voice(row: StoredMessage, voice: str | None) -> bool:
+    """Whether this is a reply given in another voice than `voice` (persona.voice_id).
+
+    Shown as the bot's own, it is something the voice in force believes it said
+    (chat/session.py BEFORE_HEADER).
+    """
+    return voice is not None and row.role == "assistant" and row.voice not in (None, voice)
+
+
+def line(
+    row: StoredMessage,
+    words: Sequence[str],
+    number: int | None = None,
+    *,
+    voice: str | None = None,
+) -> str:
     """One recalled message: its exchange's number, the day, who said it, and what."""
     if row.role == "assistant":
-        who = "You"
+        who = OTHER_VOICE if in_another_voice(row, voice) else "You"
     else:
         who = brief_speaker(row.speaker) if row.speaker else "Someone"
     mark = f"[E{number}] " if number is not None else ""
@@ -243,7 +262,13 @@ def note_lines(note: Note) -> list[str]:
 
 
 def block(
-    found: Found, *, floor: int | None, cap: int, notes_cap: int | None = None, start: int = 1
+    found: Found,
+    *,
+    floor: int | None,
+    cap: int,
+    notes_cap: int | None = None,
+    start: int = 1,
+    voice: str | None = None,
 ) -> Block:
     """The best-ranked exchanges from before `floor` that fit in `cap`, oldest first.
 
@@ -253,6 +278,7 @@ def block(
 
     `floor` is the first row the history window carries: anything at or after
     it is already in front of the model. None when the window carries nothing.
+    `voice` is the one in force, so replies in another say so.
     An exchange too large for what is left is skipped rather than ending the
     search, so a smaller one ranked below it can still fit.
     """
@@ -277,7 +303,9 @@ def block(
     picked: list[Exchange] = []
     # Sized with a two digit number, which is as wide as one ever gets.
     for exchange in eligible:
-        cost = sum(estimate_tokens(line(row, found.words, 99)) + 1 for row in exchange.rows)
+        cost = sum(
+            estimate_tokens(line(row, found.words, 99, voice=voice)) + 1 for row in exchange.rows
+        )
         if used + cost > cap:
             continue
         picked.append(exchange)
@@ -286,7 +314,7 @@ def block(
         return Block(text=None, sent=0, available=len(eligible), tokens=0)
     picked.sort(key=lambda exchange: exchange.rows[0].id)
     lines = [
-        line(row, found.words, start + index)
+        line(row, found.words, start + index, voice=voice)
         for index, exchange in enumerate(picked)
         for row in exchange.rows
     ]

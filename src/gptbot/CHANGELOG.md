@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.18.3
+
+- Change my persona and the new one starts as itself. I no longer bring up who I was before, and what the last one said is not something the new one thinks it said. I still follow what you were talking about, and I will tell you if you ask.
+
 ## 2026.12.18.2
 
 - A broken or far too heavy PDF cannot hold me up any more: I say I could not open it and carry on. Long PDFs open faster too.

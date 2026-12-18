@@ -512,6 +512,11 @@ class StoredMessage(Base):
     # too, so its latest row is not always the reply on screen.
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
+    # Which voice gave a bot reply (chat/persona.py voice_id), or null for a
+    # person's message. A reply in another is never shown to the model as its
+    # own (Phase 54).
+    voice: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

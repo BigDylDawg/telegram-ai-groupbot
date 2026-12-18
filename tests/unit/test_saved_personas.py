@@ -679,10 +679,11 @@ class TestFullTextAndDelete:
 
 class TestReachingATurn:
     async def test_the_chats_voice_is_the_whole_character(self, database: Database) -> None:
-        await put_in_force(database, await keep(database))
+        key = await keep(database)
+        await put_in_force(database, key)
         async with database.session() as db:
             voice = await chat_handler.chat_voice(db, CHAT)
-        assert voice == voices.Character(text=KITE, name="Captain Kite", card=CARD)
+        assert voice == voices.Character(text=KITE, name="Captain Kite", card=CARD, key=key)
         assert voices.logged(voice) == "saved"
 
     async def test_one_that_is_gone_reads_as_the_default_and_is_cleared(

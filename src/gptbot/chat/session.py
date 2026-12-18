@@ -15,11 +15,12 @@ scrolled past the thing being replied to.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import dataclass
 
 from gptbot.chat import recall
 from gptbot.chat.defuse import defuse, enclosed
-from gptbot.chat.persona import Custom, system_prompt, uncharged_tokens
+from gptbot.chat.persona import Custom, system_prompt, uncharged_tokens, voice_id
 from gptbot.chat.tokens import estimate_message_tokens, estimate_tokens
 from gptbot.db.models import StoredMessage
 from gptbot.llm.client import Message
@@ -35,6 +36,24 @@ CUT_TO = 0.5
 # enormous message leaves a short window for that turn and not for the next.
 REGROW_BELOW = 0.25
 
+# What a chat that has changed voice still sends from up to the last reply given
+# in another (Phase 54): ten exchanges, enough to follow what is being talked
+# about. The rest is found by recall, as anything before the window is.
+BEFORE_ROWS = 20
+# One of those messages' share. They are there to be followed, not answered.
+BEFORE_CHARS = 600
+# What the bot's notes at the end of a question may take beyond that.
+NOTES_CHARS = 300
+# Until 2026-12-18 they were sent as the new voice's own replies, and it explained
+# them to the chat, as characters it had been and was done with. The next voice read
+# that as its own too, and said the same.
+BEFORE_HEADER = (
+    "[Earlier in this chat, before you had the voice you have now. The bot spoke in "
+    "another voice then, so its lines here are not things you said, nor a way of talking "
+    "to keep up; only a line marked You is yours. They are here so you can follow the "
+    "conversation. Do not bring up that voice or the change of your own accord. If "
+    "someone asks about it, answer honestly in a few words and carry on]"
+)
 
 # What ends a quoted message on a turn, and what is said after one that holds it.
 QUOTE_CLOSE = '"]'
@@ -55,6 +74,8 @@ class QuotedMessage:
     # than the whole message. Kept even when the message is in the history
     # window: which part they pointed at is the information.
     partial: bool = False
+    # The bot's, given in another voice than the one in force.
+    other_voice: bool = False
 
 
 def render_user_content(text: str, speaker: str | None, quoted: QuotedMessage | None) -> str:
@@ -67,7 +88,10 @@ def render_user_content(text: str, speaker: str | None, quoted: QuotedMessage | 
     parts: list[str] = []
 
     if quoted is not None and quoted.text:
-        author = "you" if quoted.from_bot else defuse(quoted.author or "someone")
+        if quoted.from_bot:
+            author = "the bot, in another voice" if quoted.other_voice else "you"
+        else:
+            author = defuse(quoted.author or "someone")
         # The quoted words are someone's, never the bot's labels (chat/defuse.py).
         said = defuse(quoted.text)
         if QUOTE_CLOSE in said:
@@ -105,6 +129,69 @@ def to_api_message(record: StoredMessage) -> Message:
     it is passed through unchanged: re-applying it would double the name.
     """
     return {"role": record.role, "content": record.content}
+
+
+# A file's text under its marker, with the marks `defuse.enclosed` put round it.
+_FILE_TEXT = re.compile(
+    r"^(\[attached (?:file|PDF): [^\n]*\])\n(`{3,})\n.*?\n\2(?:\n\[End of the file[^\n]*)?",
+    re.MULTILINE | re.DOTALL,
+)
+# Notes of the bot's ending a question: what became of a reminder or a picture.
+_LAST_NOTES = re.compile(r"(?:\n\n\[[^\n]*\])+\Z")
+
+
+def _before_line(row: StoredMessage, voice: str) -> str:
+    """One message from before the voice changed, on one line of its own.
+
+    The speaker keeps their role, unlike in recalled text: this is the
+    conversation still going on, and an owner's word in it still counts. So a
+    file's text goes, since on one line nothing would keep it apart from theirs
+    (chat/defuse.py enclosed). What became of a reminder or a picture stays
+    however long the message, or it is asked for again.
+    """
+    if row.role == "assistant":
+        who = "The bot" if recall.in_another_voice(row, voice) else "You"
+        return f"{who}: {recall.excerpt(row.content, (), BEFORE_CHARS)}"
+    said = _FILE_TEXT.sub(r"\1 (its text is left out here)", recall.own_words(row))
+    ending = _LAST_NOTES.search(said)
+    notes = " ".join(ending.group().split()) if ending is not None else ""
+    if ending is not None and len(notes) <= NOTES_CHARS:
+        said = said[: ending.start()]
+    else:
+        notes = ""
+    words = recall.excerpt(said, (), BEFORE_CHARS)
+    return f"{row.speaker or 'Someone'}: {' '.join(part for part in (words, notes) if part)}"
+
+
+def _as_background(rows: list[StoredMessage], voice: str) -> Message:
+    """Messages from before the voice changed, as one turn of context.
+
+    At the front of the history, in place of the rows, and the same bytes
+    every turn until the window moves, so it is cached like them.
+    """
+    return {
+        "role": "user",
+        "content": "\n".join(
+            [BEFORE_HEADER, *(_before_line(row, voice) for row in rows), recall.FOOTER]
+        ),
+    }
+
+
+def spoken_before(history: list[StoredMessage], persona: str | Custom | None) -> int:
+    """How many rows of `history` run up to the last reply in another voice, 0 for none.
+
+    Read from the replies themselves, so choosing another voice and coming back
+    before it has said anything changes nothing.
+    """
+    voice = voice_id(persona)
+    return next(
+        (
+            index + 1
+            for index in range(len(history) - 1, -1, -1)
+            if recall.in_another_voice(history[index], voice)
+        ),
+        0,
+    )
 
 
 def _budget_start(history: list[StoredMessage], remaining: int) -> int:
@@ -194,6 +281,8 @@ class Composed:
     # The row the history window starts at, None for no history: what the next
     # turn passes back as `held` so the window, and the cache, stay still.
     first_id: int | None = None
+    # Messages sent as background, up to the last reply in another voice.
+    before: int = 0
 
 
 def build(
@@ -281,6 +370,11 @@ def compose(
 
     `held` is the row the chat's window started at last time (`first_id`),
     kept for as long as it fits (`_window_start`).
+
+    After a change of `persona`, the newest BEFORE_ROWS messages up to the last
+    reply given in another voice go as background (`_as_background`) instead of
+    as turns, and what is older is left to recall. That costs no cache: the
+    system prompt, ahead of it all, has just changed too.
     """
     plan = _plan(
         history,
@@ -298,7 +392,11 @@ def compose(
     )
     window = history[plan.start :]
     found = (
-        recall.block(recalled, floor=window[0].id if window else None, cap=recall_reserve)
+        recall.block(
+            recalled,
+            floor=window[0].id if window else None,
+            cap=recall_reserve,
+        )
         if recalled is not None and recall_reserve
         else recall.NOTHING
     )
@@ -306,12 +404,16 @@ def compose(
     content = "\n".join([*plan.notes, *middle, *plan.last])
     system: Message = {"role": "system", "content": plan.system_text}
     current: Message = {"role": "user", "content": content}
-    kept = [to_api_message(record) for record in window]
+    before = spoken_before(window, persona)
+    kept = [to_api_message(record) for record in window[before:]]
+    if before:
+        kept.insert(0, _as_background(window[:before], voice_id(persona)))
     return Composed(
         payload=[system, *kept, current],
         recall=found,
         background=tuple(middle),
         first_id=window[0].id if window else None,
+        before=before,
     )
 
 
@@ -407,4 +509,7 @@ def _plan(
         start = _budget_start(history, history_cap)
     else:
         start = _window_start(history, remaining, held)
+    # No more than BEFORE_ROWS from before a change of voice, whatever would fit.
+    # Counted from a row that does not move, so it stands still between cuts too.
+    start = max(start, spoken_before(history, persona) - BEFORE_ROWS)
     return _Plan(notes=notes, last=last, system_text=system_text, start=start)

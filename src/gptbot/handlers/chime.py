@@ -34,6 +34,7 @@ from telegram.ext import ContextTypes
 
 from gptbot.chat import chatter as window
 from gptbot.chat import chime
+from gptbot.chat.persona import voice_id
 from gptbot.core.identity import CHAT_OWNER_ROLES
 from gptbot.core.reply import reply
 from gptbot.db import chatter, history, preferences, usage
@@ -435,6 +436,7 @@ async def _check(
         preamble=chime.preamble(name=bot.first_name, username=bot.username, voice=voice),
         prompt=chime.prompt_for(checker.primary, reactions=react),
         following=following,
+        voice=voice_id(voice),
     )
     try:
         completion = await checker.complete(

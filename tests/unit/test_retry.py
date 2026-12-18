@@ -375,20 +375,24 @@ class TestReplaceReply:
         answer_id = (await stored(database))[1].id
 
         async with database.session() as db:
-            assert await history.replace_reply(db, answer_id, "four", model="f/one") is True
+            assert await history.replace_reply(db, answer_id, "four", model="f/one", voice="roast")
 
-        rows = await stored(database)
-        assert (rows[1].id, rows[1].content, rows[1].model) == (answer_id, "four", "f/one")
+        redone = (await stored(database))[1]
+        assert (redone.id, redone.content) == (answer_id, "four")
+        assert (redone.model, redone.voice) == ("f/one", "roast")
 
     async def test_a_missing_row_says_so(self, database: Database) -> None:
         async with database.session() as db:
-            assert await history.replace_reply(db, 12345, "four", model=None) is False
+            assert await history.replace_reply(db, 12345, "four", model=None, voice=None) is False
 
     async def test_a_persons_message_is_never_replaced(self, database: Database) -> None:
         await seed(database)
         question_id = (await stored(database))[0].id
 
         async with database.session() as db:
-            assert await history.replace_reply(db, question_id, "four", model=None) is False
+            assert (
+                await history.replace_reply(db, question_id, "four", model=None, voice=None)
+                is False
+            )
 
         assert (await stored(database))[0].content == QUESTION

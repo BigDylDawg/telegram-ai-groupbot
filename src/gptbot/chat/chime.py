@@ -44,6 +44,7 @@ from gptbot.chat.persona import (
     Custom,
     find,
 )
+from gptbot.chat.recall import in_another_voice
 from gptbot.chat.tokens import estimate_tokens
 from gptbot.core.identity import as_brief
 from gptbot.db.models import Chatter, StoredMessage
@@ -384,6 +385,9 @@ EARLIER = "[Earlier]"
 NEW = "[New since you last looked]"
 # How the bot's side is labelled; CHECK_PROMPT names both.
 YOU = "You"
+# A reply given in another voice than the chat's (Phase 54). Still the bot's here,
+# unlike on a turn: the check must know what it has already said and answered.
+YOU_BEFORE = "You, in another voice"
 TO_YOU = "to you"
 
 # Models wrap JSON in a code fence, or in a sentence, often enough to plan for.
@@ -440,7 +444,9 @@ def line(row: Chatter) -> str:
     return f"[#{row.telegram_message_id} {utc(row.created_at):%a %H:%M}] {row.speaker}: {text}"
 
 
-def history_line(record: StoredMessage, limit: int = HISTORY_CHARS) -> str:
+def history_line(
+    record: StoredMessage, limit: int = HISTORY_CHARS, *, voice: str | None = None
+) -> str:
     """One row of the bot's own conversation: when, whose, and at most `limit` characters.
 
     No number, so it can never be answered. A reply is labelled as the bot's
@@ -450,7 +456,8 @@ def history_line(record: StoredMessage, limit: int = HISTORY_CHARS) -> str:
     """
     when = f"[{utc(record.created_at):%a %H:%M}]"
     if record.role == "assistant":
-        return f"{when} {YOU}: {_clip(record.content, limit)}"
+        you = YOU_BEFORE if in_another_voice(record, voice) else YOU
+        return f"{when} {you}: {_clip(record.content, limit)}"
     who, said = _sender(record)
     return f"{when} {who}, {TO_YOU}: {_clip(said)}"
 
@@ -509,6 +516,7 @@ def check_messages(
     cap: int = CHECK_TOKEN_CAP,
     prompt: str = CHECK_PROMPT,
     following: bool = False,
+    voice: str | None = None,
 ) -> Check:
     """The check's payload, and what it may answer.
 
@@ -534,13 +542,16 @@ def check_messages(
 
     `following` judges messages as said back to the bot (FOLLOWING): its last
     exchange is always there, however little was kept, and its last line longer.
+    `voice` is the one in force (persona.voice_id): a reply in another says so.
     """
     floor = utc(rows[0].created_at) if rows else None
     said = [
         _Line(
             utc(record.created_at),
             history_line(
-                record, LAST_CHARS if following and nth == len(history) else HISTORY_CHARS
+                record,
+                LAST_CHARS if following and nth == len(history) else HISTORY_CHARS,
+                voice=voice,
             ),
             None,
         )

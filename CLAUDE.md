@@ -991,6 +991,27 @@ If a change makes one of these tests fail, the change is wrong.
   until deleted, like quotes: the purge and `/reset` leave it, and `/forgetme`
   and `/optout` clear only whose it was. Logged as `persona=saved`, never its
   name. Never commit one about a real person, in a test, an example or a doc.
+- **A reply given in another voice is never shown as the bot's own.**
+  (Phase 54, 2026-12-18, PROJECT_PLAN.md 5.42, migration 0037.) Until then a stored
+  reply did not say which voice gave it, and sent as `assistant` turns the new one took
+  them for its own and explained them to the chat, each voice copying the last one's line
+  about it. Not the cache: it is keyed on exact bytes, and a change of voice empties it.
+  Every reply is stored with `messages.voice` (`persona.voice_id`: a preset's key, a
+  saved character's, a mark of a written voice's words, `default`). Read from the
+  replies, not from when a button was tapped, so trying a voice and coming back before
+  it speaks changes nothing, the cache included. Up to the last reply in another voice,
+  `compose` sends the newest `BEFORE_ROWS` (20) messages as one user turn
+  (`_as_background`), those replies as "The bot:" and its own as "You:", and leaves the
+  rest to recall. It goes first and is the same bytes every turn, so it is cached. Each
+  message is one line with its speaker's role on it, so a file's text is left out
+  (nothing would keep it apart from its sender's words) and what became of a reminder or
+  a picture outlives the cut. Anything new that shows a stored reply to a model asks
+  `recall.in_another_voice`: recall and a quote of one say so, and a chime check says
+  `YOU_BEFORE`, since it must still know what the bot has said. Those rows go shortened,
+  so nothing may be called already in the history for being in one
+  (`chat._sent_whole`). Anything new that stores a reply says whose it is: one with no
+  voice reads as the voice in force. The preamble and the header say not to bring the
+  change up, and to be honest if asked. Logged `voice_changed_before`, a count.
 - **In a group, a reply is a few sentences unless someone asked for more.**
   The depth paragraph of `SYSTEM_PROMPT` makes that the default, the way a
   friend in a group chat answers, and keeps a long reply for someone who asked
