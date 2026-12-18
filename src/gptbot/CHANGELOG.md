@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.18
+
+- In a group where I join in on my own, you can answer me without tagging me. For a few minutes after I say something I look at what comes next, and reply if it was meant for me. /chime says whether it is on.
+
 ## 2026.12.17.16
 
 - I can keep up to fifteen saved personas in a chat now, up from ten.

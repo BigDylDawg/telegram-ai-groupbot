@@ -82,7 +82,16 @@ from gptbot.db import (
     usage,
     workspaces,
 )
-from gptbot.db.models import CHIME, DRAWING, IMAGE, REPLY, Chatter, StoredMessage, UsageKind
+from gptbot.db.models import (
+    CHIME,
+    CHIME_FOLLOW,
+    DRAWING,
+    IMAGE,
+    REPLY,
+    Chatter,
+    StoredMessage,
+    UsageKind,
+)
 from gptbot.db.reminders import utc
 from gptbot.db.session import Database
 from gptbot.handlers import archive as archives
@@ -1807,7 +1816,7 @@ def _floor(
     content: str,
     *,
     chatter_text: str | None,
-    unprompted: bool = False,
+    unprompted: bool | str = False,
     today: dt.date | None = None,
 ) -> int | None:
     """The first history row this turn will send, as `_compose` will build it."""
@@ -1828,7 +1837,7 @@ def _floor(
     )
 
 
-def _chime_cap(bot_data: dict[str, Any], unprompted: bool) -> int | None:
+def _chime_cap(bot_data: dict[str, Any], unprompted: bool | str) -> int | None:
     """A chime's history allowance, or None for the ordinary window.
 
     In 30 days to 2026-12-02, 0 of 63 chimes read the cache: the gates keep a
@@ -1851,7 +1860,7 @@ async def _compose(
     question: str,
     chatter_text: str | None,
     before: int | None = None,
-    unprompted: bool = False,
+    unprompted: bool | str = False,
 ) -> conversation.Composed:
     """The payload for a turn, with older conversation recalled (Phase 15).
 
@@ -3761,7 +3770,12 @@ def _addressed_since(bot_data: dict[str, Any], chat_id: int, since: dt.datetime 
 
 
 async def chime_in(
-    bot: Bot, bot_data: dict[str, Any], row: Chatter, *, yield_after: dt.datetime | None = None
+    bot: Bot,
+    bot_data: dict[str, Any],
+    row: Chatter,
+    *,
+    yield_after: dt.datetime | None = None,
+    following: bool = False,
 ) -> bool:
     """Answer a kept group message nobody addressed to the bot. True if it spoke.
 
@@ -3781,6 +3795,9 @@ async def chime_in(
     lands while the chime is being written, and on 2026-10-03 one did, about
     the same message: the bot answered it twice, a second apart. The answer
     somebody asked for always wins.
+
+    `following` is a message said back to the bot soon after it spoke (Phase
+    53): the same turn under a note that says so, counted as its own kind.
     """
     database = cast(Database, bot_data[DB_KEY])
     if _addressed_since(bot_data, row.chat_id, yield_after):
@@ -3811,7 +3828,7 @@ async def chime_in(
         user_content,
         question=row.text,
         chatter_text=chatter_note.text,
-        unprompted=True,
+        unprompted=conversation.FOLLOWING_NOTE if following else True,
     )
     payload = composed.payload
     receipts = _receipts_for(message, composed)
@@ -3877,7 +3894,8 @@ async def chime_in(
             model=completion.model,
         )
         await chatter.delete(db, row.id)
-        await _record_usage(db, message, generated, measured, streamed=False, kind=CHIME)
+        kind = CHIME_FOLLOW if following else CHIME
+        await _record_usage(db, message, generated, measured, streamed=False, kind=kind)
     _log_replied(
         message,
         generated,

@@ -67,6 +67,21 @@ HISTORY_ROWS = 10
 # The check needs to know the bot said something about X, not the whole reply.
 HISTORY_CHARS = 200
 CUT = " [cut]"
+# Its newest line when a follow-up is judged (Phase 53): what is being said
+# back to has to be there, not only its opening.
+LAST_CHARS = 800
+# Ends a follow-up's payload. In the user content, so the cached prompt before
+# it stays the same bytes; kept lines all open with "[#", so none can pass for
+# it. It narrows the prompt rather than loosening it: the bot spoke a moment
+# ago and every message since is looked at, so anything not meant for it has to
+# be let go.
+FOLLOWING = """You spoke a moment ago, and these came after your last line without naming you.
+This time the only question is whether one was said back to you. Speak if it
+answers you, asks you something, argues with, teases or corrects you, or carries
+on with what you just said so that a friend would expect you to answer; a short
+line counts when it is meant for you. Stay quiet if people have turned to each
+other or to something else, or if it only closes things off: a laugh, "ok",
+"thanks"."""
 
 # Constant, so repeated checks share a cached prefix, in every chat alike: who
 # the bot is in a chat opens the user content instead. Loosened on 2026-09-23
@@ -425,8 +440,8 @@ def line(row: Chatter) -> str:
     return f"[#{row.telegram_message_id} {utc(row.created_at):%a %H:%M}] {row.speaker}: {text}"
 
 
-def history_line(record: StoredMessage) -> str:
-    """One row of the bot's own conversation: when, whose, and at most HISTORY_CHARS.
+def history_line(record: StoredMessage, limit: int = HISTORY_CHARS) -> str:
+    """One row of the bot's own conversation: when, whose, and at most `limit` characters.
 
     No number, so it can never be answered. A reply is labelled as the bot's
     own. A message someone sent the bot keeps the name, handle and ID and
@@ -435,7 +450,7 @@ def history_line(record: StoredMessage) -> str:
     """
     when = f"[{utc(record.created_at):%a %H:%M}]"
     if record.role == "assistant":
-        return f"{when} {YOU}: {_clip(record.content)}"
+        return f"{when} {YOU}: {_clip(record.content, limit)}"
     who, said = _sender(record)
     return f"{when} {who}, {TO_YOU}: {_clip(said)}"
 
@@ -460,12 +475,12 @@ def _sender(record: StoredMessage) -> tuple[str, str]:
     return as_brief(record.speaker), said
 
 
-def _clip(text: str) -> str:
-    """On one line, and at most HISTORY_CHARS."""
+def _clip(text: str, limit: int = HISTORY_CHARS) -> str:
+    """On one line, and at most `limit` characters."""
     flat = " ".join(text.split())
-    if len(flat) <= HISTORY_CHARS:
+    if len(flat) <= limit:
         return flat
-    return flat[: HISTORY_CHARS - len(CUT)].rstrip() + CUT
+    return flat[: limit - len(CUT)].rstrip() + CUT
 
 
 @dataclass(frozen=True)
@@ -493,6 +508,7 @@ def check_messages(
     preamble: str | None = None,
     cap: int = CHECK_TOKEN_CAP,
     prompt: str = CHECK_PROMPT,
+    following: bool = False,
 ) -> Check:
     """The check's payload, and what it may answer.
 
@@ -515,17 +531,30 @@ def check_messages(
     that day saw none of them. So it could not tell it had already told the
     same joke, which is what "never repeat yourself" asks it to. They are
     bounded by HISTORY_ROWS and HISTORY_CHARS, about 800 tokens at most.
+
+    `following` judges messages as said back to the bot (FOLLOWING): its last
+    exchange is always there, however little was kept, and its last line longer.
     """
     floor = utc(rows[0].created_at) if rows else None
     said = [
-        _Line(utc(record.created_at), history_line(record), None)
-        for record in history
-        if floor is None or utc(record.created_at) >= floor
+        _Line(
+            utc(record.created_at),
+            history_line(
+                record, LAST_CHARS if following and nth == len(history) else HISTORY_CHARS
+            ),
+            None,
+        )
+        for nth, record in enumerate(history, start=1)
+        if floor is None
+        or utc(record.created_at) >= floor
+        or (following and nth > len(history) - 2)
     ]
 
     used = estimate_tokens(EARLIER) + estimate_tokens(NEW) + 2
     if preamble is not None:
         used += estimate_tokens(preamble) + 1
+    if following:
+        used += estimate_tokens(FOLLOWING) + 1
     own: list[_Line] = []
     for item in reversed(said):
         cost = estimate_tokens(item.text) + 1
@@ -560,6 +589,8 @@ def check_messages(
 
     parts = [preamble] if preamble is not None else []
     parts += ([EARLIER, *earlier] if earlier else []) + [NEW, *latest]
+    if following:
+        parts.append(FOLLOWING)
     payload: list[Message] = [
         {"role": "system", "content": prompt},
         {"role": "user", "content": "\n".join(parts)},

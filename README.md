@@ -308,6 +308,7 @@ them removed the bot runs on a single free model and reads no images.
 | `CHIME_MIN_MESSAGES`, `CHIME_QUIET_SECONDS` | `5`, `90` | What counts as a pause worth checking |
 | `CHIME_COOLDOWN_MINUTES`, `CHIME_DAILY_CAP`, `CHIME_DAILY_CHECKS` | `60`, `6`, `100` | How often it may chime in, and how often it may consider it |
 | `CHIME_REACTIONS`, `CHIME_REACTION_DAILY_CAP` | `false`, `6` | Let a chime check react with one emoji instead of speaking, at most this many a day per group |
+| `CHIME_FOLLOW_MINUTES`, `CHIME_FOLLOW_DAILY_CAP` | `0`, `20` | Answer something said back to the bot without a tag, for this many minutes after it speaks and at most this often a day per group. 0 is off |
 | `CHIME_HISTORY_TOKENS` | empty | Most tokens of history a chime's reply carries, with no older conversation recalled. Empty sends the ordinary window |
 | **Reminders** | | |
 | `REMINDER_TIMEZONE` | empty (UTC) | The IANA timezone reminders are read in, in a chat that has not set its own with `/timezone`. Also sets when the weekly summary goes out. An unknown name stops startup |

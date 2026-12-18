@@ -35,6 +35,7 @@ UsageKind = Literal[
     "chime_check",
     "chime",
     "chime_react",
+    "chime_follow",
     "image",
     "drawing",
     "smoke",
@@ -61,6 +62,9 @@ CHIME: UsageKind = "chime"
 # cap is counted from it and survives a deploy. A check of either kind counts
 # towards the daily checks. The reaction itself costs nothing.
 CHIME_REACT: UsageKind = "chime_react"
+# Answering something said back to the bot without a tag (Phase 53). Apart from
+# CHIME, so neither uses up the other's daily cap.
+CHIME_FOLLOW: UsageKind = "chime_follow"
 # A picture the image model drew. Its own row beside the reply that came with
 # it, so the budget counts its cost and the daily cap counts pictures.
 IMAGE: UsageKind = "image"

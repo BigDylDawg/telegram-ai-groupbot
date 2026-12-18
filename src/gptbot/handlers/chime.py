@@ -13,6 +13,11 @@ Since Phase 31, with CHIME_REACTIONS on, a check may react instead: one emoji
 on the kept message, set here at once with no completion behind it and no
 turn stored. Only on a check the gates already let run, and at most
 `Limits.reaction_cap` a day, counted from the check rows that chose it.
+
+Since Phase 53, with CHIME_FOLLOW_MINUTES set, a message said soon after one
+of the bot's own is looked at sooner: one is enough, after a few quiet seconds
+rather than a lull, with no cooldown, so a conversation it is already in can go
+on without anyone tagging it. The check answers only what was said back to it.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from gptbot.chat import chime
 from gptbot.core.identity import CHAT_OWNER_ROLES
 from gptbot.core.reply import reply
 from gptbot.db import chatter, history, preferences, usage
-from gptbot.db.models import CHIME, CHIME_CHECK, CHIME_REACT, REPLY, Chatter
+from gptbot.db.models import CHIME, CHIME_CHECK, CHIME_FOLLOW, CHIME_REACT, REPLY, Chatter
 from gptbot.db.reminders import utc
 from gptbot.db.session import Database
 from gptbot.handlers import chat as chat_handler
@@ -53,7 +58,13 @@ from gptbot.log import get_logger
 
 log = get_logger(__name__)
 
-CHECK_INTERVAL_SECONDS = 20
+# Short for a follow-up's sake (Phase 53), 20 until then: a pass with nothing
+# new is one small read.
+CHECK_INTERVAL_SECONDS = 5
+# How long a follow-up waits for the person to finish typing, and the longest
+# it waits in a chat that does not pause.
+FOLLOW_QUIET = dt.timedelta(seconds=8)
+FOLLOW_MAX_WAIT = dt.timedelta(seconds=30)
 # The bot answering someone means it is already in the conversation.
 QUIET_AFTER_DIRECT = dt.timedelta(minutes=10)
 
@@ -85,14 +96,24 @@ def chiming_on(limits: Limits) -> str:
         if limits.reactions and limits.reaction_cap > 0
         else ""
     )
+    within = int(limits.follow.total_seconds() // 60)
+    following = (
+        f"For {within} minutes after I say something, I also look at what is said next and "
+        "answer if it is meant for me, so you need not tag me again. At most "
+        f"{limits.follow_cap} times a day.\n\n"
+        if within and limits.follow_cap > 0
+        else ""
+    )
     return (
         "<b>Chiming in is on</b>\n\n"
         "Now and then I read what was just said and may join in unasked, the way a "
         "friend in the chat would: an answer, an idea, a correction, or a joke that "
         "fits.\n\n"
         f"{reacting}"
-        f"At most once every {minutes} minutes and {limits.daily_cap} times a day, never "
-        "on anyone opted out, and never while I am already talking to someone.\n\n"
+        f"{following}"
+        f"{'Otherwise at' if following else 'At'} most once every {minutes} minutes and "
+        f"{limits.daily_cap} times a day, never on anyone opted out, and never while I am "
+        "already talking to someone.\n\n"
         "/chime off  stop (the bot's owner or the group's owner)"
     )
 
@@ -110,6 +131,11 @@ class Limits:
     # may react with an emoji instead of speaking, and how often a day.
     reactions: bool = False
     reaction_cap: int = 0
+    # CHIME_FOLLOW_MINUTES and CHIME_FOLLOW_DAILY_CAP (Phase 53): how long after
+    # the bot speaks a message may be answered as said back to it, zero for
+    # never, and how often a day.
+    follow: dt.timedelta = dt.timedelta(0)
+    follow_cap: int = 0
 
 
 @dataclass
@@ -120,10 +146,13 @@ class ChimeState:
     was sent: a time, not a row id, because SQLite reuses row ids once the
     purge empties the table. Lost on a restart, when the first pass simply
     starts from whatever is kept. `speaking` holds chats with a reply in
-    flight, so a slow one is never joined by a second.
+    flight, so a slow one is never joined by a second. `followed` is `seen`
+    for follow-ups, apart so that looking at one message early does not take
+    it out of the count towards the next lull.
     """
 
     seen: dict[int, dt.datetime] = field(default_factory=dict)
+    followed: dict[int, dt.datetime] = field(default_factory=dict)
     speaking: set[int] = field(default_factory=set)
 
 
@@ -183,6 +212,31 @@ async def _consider(
         state.seen[chat_id] = utc(rows[-1].created_at)
         return
     new = [row for row in rows if utc(row.created_at) > seen]
+    after = max(seen, state.followed.get(chat_id, seen))
+    unread = [row for row in rows if utc(row.created_at) > after]
+    said_back = await _said_back(bot_data, database, limits, chat_id, unread, now)
+    if said_back:
+        state.followed[chat_id] = utc(said_back[-1].created_at)
+        reason = await _follow_skip_reason(bot_data, database, limits, chat_id, now)
+        if reason is None:
+            await _ask(
+                application,
+                bot,
+                bot_data,
+                database,
+                limits,
+                state,
+                chat_id,
+                rows,
+                said_back,
+                now,
+                following=True,
+            )
+        else:
+            log.info(
+                "chime_skipped", chat_id=chat_id, reason=reason, new=len(said_back), following=True
+            )
+        return
     if len(new) < limits.min_messages or now - utc(new[-1].created_at) < limits.quiet:
         return
 
@@ -192,8 +246,28 @@ async def _consider(
     if reason is not None:
         log.info("chime_skipped", chat_id=chat_id, reason=reason, new=len(new))
         return
+    await _ask(application, bot, bot_data, database, limits, state, chat_id, rows, new, now)
+
+
+async def _ask(
+    application: Any,
+    bot: Bot,
+    bot_data: dict[str, Any],
+    database: Database,
+    limits: Limits,
+    state: ChimeState,
+    chat_id: int,
+    rows: list[Chatter],
+    new: list[Chatter],
+    now: dt.datetime,
+    *,
+    following: bool = False,
+) -> None:
+    """Run the check on messages the gates let through, and do what it chose."""
     react = await _may_react(database, limits, chat_id, now)
-    decision = await _check(bot, bot_data, database, chat_id, rows, new, react=react)
+    decision = await _check(
+        bot, bot_data, database, chat_id, rows, new, react=react, following=following
+    )
     if decision is None:
         return
     lull = utc(new[-1].created_at)
@@ -212,7 +286,69 @@ async def _consider(
         return
     target = next(row for row in new if row.telegram_message_id == decision.message)
     state.speaking.add(chat_id)
-    application.create_task(_speak(bot, bot_data, state, target, lull), name=f"chime:{chat_id}")
+    application.create_task(
+        _speak(bot, bot_data, state, target, lull, following=following), name=f"chime:{chat_id}"
+    )
+
+
+async def _last_spoke(database: Database, chat_id: int) -> dt.datetime | None:
+    """When the bot last finished saying something here, from its usage rows."""
+    async with database.session() as db:
+        times = [
+            await usage.last_at(db, chat_id=chat_id, kind=kind)
+            for kind in (REPLY, CHIME, CHIME_FOLLOW)
+        ]
+    return max((at for at in times if at is not None), default=None)
+
+
+async def _said_back(
+    bot_data: dict[str, Any],
+    database: Database,
+    limits: Limits,
+    chat_id: int,
+    unread: list[Chatter],
+    now: dt.datetime,
+) -> list[Chatter]:
+    """The messages that came soon enough after the bot's last to be about it, or none.
+
+    None yet while someone is still typing, and none while the bot has been
+    asked something since it spoke: that answer is on its way.
+    """
+    if not unread or limits.follow <= dt.timedelta(0) or limits.follow_cap <= 0:
+        return []
+    spoke = await _last_spoke(database, chat_id)
+    if spoke is None:
+        return []
+    # Telegram dates a message to the second.
+    start = spoke.replace(microsecond=0)
+    found = [row for row in unread if start <= utc(row.created_at) <= start + limits.follow]
+    if not found:
+        return []
+    paused = now - utc(unread[-1].created_at) >= FOLLOW_QUIET
+    if not paused and now - utc(found[0].created_at) < FOLLOW_MAX_WAIT:
+        return []
+    addressed = bot_data.get(ADDRESSED_KEY)
+    started = addressed.get(chat_id) if isinstance(addressed, dict) else None
+    return [] if started is not None and started > spoke else found
+
+
+async def _follow_skip_reason(
+    bot_data: dict[str, Any], database: Database, limits: Limits, chat_id: int, now: dt.datetime
+) -> str | None:
+    """Why a follow-up is not checked, or None. No cooldown: it is the same conversation."""
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    async with database.session() as db:
+        spent = await usage.month_to_date_cost(db)
+        checks = await usage.count_since(db, chat_id=chat_id, kind=CHIME_CHECK, since=day)
+        checks += await usage.count_since(db, chat_id=chat_id, kind=CHIME_REACT, since=day)
+        follows = await usage.count_since(db, chat_id=chat_id, kind=CHIME_FOLLOW, since=day)
+    if Wall(spent=spent, limit=float(bot_data.get(BUDGET_USD_KEY) or 0.0)).reached:
+        return "budget"
+    if follows >= limits.follow_cap:
+        return "daily cap"
+    if checks >= limits.daily_checks:
+        return "daily checks"
+    return None
 
 
 async def _skip_reason(
@@ -231,9 +367,10 @@ async def _skip_reason(
         chimes = await usage.count_since(db, chat_id=chat_id, kind=CHIME, since=day)
         last_chime = await usage.last_at(db, chat_id=chat_id, kind=CHIME)
         last_reply = await usage.last_at(db, chat_id=chat_id, kind=REPLY)
+        last_follow = await usage.last_at(db, chat_id=chat_id, kind=CHIME_FOLLOW)
     addressed = bot_data.get(ADDRESSED_KEY)
     started = addressed.get(chat_id) if isinstance(addressed, dict) else None
-    direct = max((t for t in (last_reply, started) if t is not None), default=None)
+    direct = max((t for t in (last_reply, last_follow, started) if t is not None), default=None)
 
     # Past the budget nothing runs, not even a free model: the free tier's
     # daily cap is account-wide, and replies somebody asked for need it.
@@ -273,6 +410,7 @@ async def _check(
     new: list[Chatter],
     *,
     react: bool = False,
+    following: bool = False,
 ) -> chime.Decision | None:
     """Ask whether to join in. What the check chose, or None when it failed.
 
@@ -296,6 +434,7 @@ async def _check(
         history=exchanges,
         preamble=chime.preamble(name=bot.first_name, username=bot.username, voice=voice),
         prompt=chime.prompt_for(checker.primary, reactions=react),
+        following=following,
     )
     try:
         completion = await checker.complete(
@@ -327,6 +466,7 @@ async def _check(
         reason=decision.reason,
         # Whether reacting was offered: on, and some left today.
         reactions=react,
+        following=following,
         new=len(new),
         # Lines of the bot's own conversation the check saw beside the kept ones.
         history_lines=check.history_lines,
@@ -370,10 +510,16 @@ async def _react(bot: Bot, chat_id: int, decision: chime.Decision) -> None:
 
 
 async def _speak(
-    bot: Bot, bot_data: dict[str, Any], state: ChimeState, row: Chatter, lull: dt.datetime
+    bot: Bot,
+    bot_data: dict[str, Any],
+    state: ChimeState,
+    row: Chatter,
+    lull: dt.datetime,
+    *,
+    following: bool = False,
 ) -> None:
     try:
-        await chat_handler.chime_in(bot, bot_data, row, yield_after=lull)
+        await chat_handler.chime_in(bot, bot_data, row, yield_after=lull, following=following)
     finally:
         state.speaking.discard(row.chat_id)
 

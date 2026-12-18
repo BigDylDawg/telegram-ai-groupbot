@@ -59,6 +59,7 @@ FEATURES: dict[str, tuple[str, str]] = {
     "compare": ("side-by-side answer", "side-by-side answers"),
     "reminder": ("reminder request read", "reminder requests read"),
     "chime": ("time it joined in unasked", "times it joined in unasked"),
+    "chime_follow": ("reply it answered untagged", "replies it answered untagged"),
     "catchup": ("catch-up", "catch-ups"),
     "wrapped": ("recap", "recaps"),
     "birthday": ("birthday greeting", "birthday greetings"),

@@ -1444,6 +1444,21 @@ If a change makes one of these tests fail, the change is wrong.
   before the check, and on 2026-10-03 a mention landed while a chime was being
   written, about the same message, and it was answered twice a second apart.
   `/monitor off` turns `/chime` off too.
+- **Something said back to the bot soon after it spoke needs no tag.** (Phase 53,
+  2026-12-18, PROJECT_PLAN.md 5.41, `CHIME_FOLLOW_MINUTES`, 0 is off.) In a
+  chiming group, for that long after its last reply, chime or follow-up, one kept
+  message is enough and is checked after `FOLLOW_QUIET` (8s), or at
+  `FOLLOW_MAX_WAIT` (30s) where nobody pauses: none of the lull's count, quiet
+  time, cooldown or ten minutes apply. The same check prompt, for the cache, with
+  `chime.FOLLOWING` at the end of the user content, which narrows it to what was
+  said back to the bot; its last exchange is always shown, even from before the
+  oldest kept message. The answer is a chime's under `FOLLOWING_NOTE`, so it
+  searches nothing. Its own usage kind, `chime_follow`, so neither cap eats the
+  other's, while its checks count towards `CHIME_DAILY_CHECKS`. Yields to a
+  mention like a chime. `ChimeState.followed` is apart from `seen`, or looking
+  early would take messages out of the next lull's count. Never ask it about a
+  message from before the bot spoke. Tried on 20 invented follow-ups on Haiku,
+  three times each: 60 of 60 right.
 - **`/catchup` reads what was kept, says what it covers, and stores nothing.**
   (Phase 32, PROJECT_PLAN.md 5.18, `handlers/catchup.py`, `chat/catchup.py`.)
   In a group on `ALLOWED_CHAT_IDS` with `/monitor` on, `/catchup` summarises

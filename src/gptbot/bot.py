@@ -493,6 +493,8 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
         daily_checks=settings.chime_daily_checks,
         reactions=settings.chime_reactions,
         reaction_cap=settings.chime_reaction_daily_cap,
+        follow=dt.timedelta(minutes=settings.chime_follow_minutes),
+        follow_cap=settings.chime_follow_daily_cap,
     )
     application.bot_data[chime.STATE_KEY] = chime.ChimeState()
 
@@ -831,6 +833,7 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
         search_location=sorted(settings.search_location) if settings.uses_claude else None,
         chime_check_model=settings.chime_check_model or None,
         chime_reactions=settings.chime_reactions,
+        chime_follow_minutes=settings.chime_follow_minutes,
         monthly_budget_usd=settings.llm_monthly_budget_usd,
         max_input_price=settings.llm_max_input_price,
         max_output_price=settings.llm_max_output_price,

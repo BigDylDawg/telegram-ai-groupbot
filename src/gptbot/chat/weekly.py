@@ -47,6 +47,7 @@ OTHER_KINDS: tuple[tuple[str, str], ...] = (
     ("chime_check", "Chime checks"),
     ("chime_react", "Chime reactions"),
     ("chime", "Chimes"),
+    ("chime_follow", "Follow-ups answered untagged"),
     ("smoke", "Smoke tests"),
     ("cache_warm", "Cache pings"),
     ("lookback", "Looks back through the chat"),

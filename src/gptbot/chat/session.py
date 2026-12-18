@@ -166,6 +166,13 @@ UNPROMPTED_NOTE = (
     "because the message below looked worth answering. Keep it brief and natural, "
     "the way a friend in the chat would chip in.]"
 )
+# The same for a follow-up (Phase 53): said back to the bot soon after it spoke,
+# so the note above, that nobody asked, would be wrong.
+FOLLOWING_NOTE = (
+    "[The message below came soon after yours and seems to be said back to you, though "
+    "nobody tagged you. Carry the conversation on. Keep it brief and natural, the way "
+    "a friend in the chat would answer.]"
+)
 
 
 def date_note(today: dt.date) -> str:
@@ -199,7 +206,7 @@ def build(
     memories: str | None = None,
     chatter: str | None = None,
     chatter_reserve: int = 0,
-    unprompted: bool = False,
+    unprompted: bool | str = False,
 ) -> list[Message]:
     """`compose` without recall, for callers that want only the payload."""
     return compose(
@@ -227,7 +234,7 @@ def compose(
     chatter_reserve: int = 0,
     recalled: recall.Found | None = None,
     recall_reserve: int = 0,
-    unprompted: bool = False,
+    unprompted: bool | str = False,
     history_cap: int | None = None,
     held: int | None = None,
 ) -> Composed:
@@ -266,7 +273,7 @@ def compose(
     anything is found, for the same cache reason as chatter's reserve.
 
     `unprompted` marks a turn nobody asked for, a chime, with UNPROMPTED_NOTE
-    just before the message it answers.
+    just before the message it answers, or with a note of its own in its place.
 
     `history_cap`, when set, bounds the history window's own tokens below
     what the budget would allow (CHIME_HISTORY_TOKENS, for a chime), and the
@@ -319,7 +326,7 @@ def window_floor(
     chatter: str | None = None,
     chatter_reserve: int = 0,
     recall_reserve: int = 0,
-    unprompted: bool = False,
+    unprompted: bool | str = False,
     history_cap: int | None = None,
     held: int | None = None,
 ) -> int | None:
@@ -367,7 +374,7 @@ def _plan(
     chatter: str | None,
     chatter_reserve: int,
     recall_reserve: int,
-    unprompted: bool,
+    unprompted: bool | str,
     history_cap: int | None = None,
     held: int | None = None,
 ) -> _Plan:
@@ -377,7 +384,8 @@ def _plan(
         notes.append(date_note(today))
     if memories is not None:
         notes.append(memories)
-    last = [UNPROMPTED_NOTE, current_content] if unprompted else [current_content]
+    note = unprompted if isinstance(unprompted, str) else UNPROMPTED_NOTE
+    last = [note, current_content] if unprompted else [current_content]
     steady = "\n".join([*notes, *last])
     system_text = system_prompt(persona)
 

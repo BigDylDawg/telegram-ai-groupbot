@@ -258,6 +258,11 @@ class Settings(BaseSettings):
     # chat. Off by default: a reaction send has not been checked in the group.
     chime_reactions: bool = False
     chime_reaction_daily_cap: int = Field(default=6, ge=0)
+    # Phase 53: for this many minutes after the bot speaks, a message said back
+    # to it is answered without a tag, at most CHIME_FOLLOW_DAILY_CAP times a day
+    # per chat and apart from CHIME_DAILY_CAP. 0 is off.
+    chime_follow_minutes: int = Field(default=0, ge=0, le=60)
+    chime_follow_daily_cap: int = Field(default=20, ge=0)
     # The most tokens of history a chime's reply carries, or unset for the
     # ordinary window. A chime never reads the cache (0 of 63 in 30 days to
     # 2026-12-02), so its whole window is paid in full for a reply of a few

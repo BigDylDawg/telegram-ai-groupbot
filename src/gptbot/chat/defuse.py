@@ -38,6 +38,7 @@ NOTES: tuple[str, ...] = (
     # chat/session.py
     "Today is ",
     "Nobody asked you this",
+    "The message below came soon after yours",
     "Replying to ",
     # chat/memories.py, chat/recall.py, chat/chatter.py, chat/persona.py
     "Known about people here",

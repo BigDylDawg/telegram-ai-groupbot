@@ -4103,3 +4103,24 @@ button; downgrading to 0035 removes the table and puts those chats on the defaul
 6. `max_tokens` never goes below the 600 floor.
 7. No em dashes in code, comments, docs, commit messages, or bot output.
 8. Never fabricate a model reply. If every model fails, say so plainly.
+
+### 5.41 Phase 53: answered without a tag
+
+Asked for on 2026-12-18: when someone says something right after one of the bot's
+messages and about it, the bot should answer without being tagged. Until then that
+was when it was surest to stay quiet: no chime within ten minutes of a reply, or
+within the cooldown of a chime, and never on fewer than `CHIME_MIN_MESSAGES`.
+
+- **When.** Within `CHIME_FOLLOW_MINUTES` of the bot's last message, after eight
+  quiet seconds, or thirty in a chat that does not pause. The job runs every 5
+  seconds instead of 20.
+- **Whether.** The chime check, told at the end that it spoke a moment ago and to
+  answer only what was said back to it. It may react, as on any check.
+- **Bounded by** `CHIME_FOLLOW_DAILY_CAP`, the daily checks and the budget. Each
+  answer opens the window again, so a conversation can go on until people stop.
+- **Not done.** It searches nothing and draws nothing, like a chime, so a follow-up
+  needing a look-up still wants a tag. A Telegram reply to another member is not
+  told apart: kept messages do not record what they reply to.
+
+A check cost $0.0001 on Haiku 5.5. On 20 invented follow-ups, three times each,
+it was right every time: 11 meant for the bot, 9 not.

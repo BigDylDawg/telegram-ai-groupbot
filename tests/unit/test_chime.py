@@ -16,7 +16,7 @@ from telegram.error import BadRequest
 
 from gptbot.chat import chime
 from gptbot.chat.persona import CUSTOM_END, CUSTOM_START, PERSONAS, Custom
-from gptbot.chat.session import UNPROMPTED_NOTE
+from gptbot.chat.session import FOLLOWING_NOTE, UNPROMPTED_NOTE
 from gptbot.chat.tokens import estimate_tokens
 from gptbot.core.identity import RoleCache
 from gptbot.db import chatter as chatter_db
@@ -24,6 +24,7 @@ from gptbot.db import history, preferences, usage
 from gptbot.db.models import (
     CHIME,
     CHIME_CHECK,
+    CHIME_FOLLOW,
     CHIME_REACT,
     REMINDER,
     REPLY,
@@ -924,7 +925,9 @@ class TestAChimeYieldsToSomeoneWhoAsked:
         target = await seed(database)
         seen: list[dt.datetime | None] = []
 
-        async def chime_in(bot: Any, data: Any, row: Chatter, *, yield_after: Any = None) -> bool:
+        async def chime_in(
+            bot: Any, data: Any, row: Chatter, *, yield_after: Any = None, following: bool = False
+        ) -> bool:
             seen.append(yield_after)
             return True
 
@@ -1488,3 +1491,135 @@ class TestTheAnnouncementMentionsReactions:
         assert "reaction" not in chime_handler.chiming_on(
             dataclasses.replace(REACTING, reaction_cap=0)
         )
+
+
+FOLLOW_LIMITS = dataclasses.replace(LIMITS, follow=dt.timedelta(minutes=5), follow_cap=3)
+
+
+async def spoke(database: Database, ago: float, kind: UsageKind = REPLY) -> None:
+    """The bot's last message, as a usage row `ago` seconds old."""
+    await record(database, kind)
+    async with database.session() as db:
+        rows = list((await db.execute(select(UsageRecord))).scalars())
+        rows[-1].created_at = dt.datetime.now(tz=dt.UTC) - dt.timedelta(seconds=ago)
+
+
+class TestAFollowUp:
+    """Phase 53: something said back to the bot soon after it spoke needs no tag."""
+
+    async def asked(
+        self,
+        database: Database,
+        *,
+        bot_ago: float = 60,
+        said_ago: float = 10,
+        n: int = 1,
+        limits: chime_handler.Limits = FOLLOW_LIMITS,
+        kind: UsageKind = REPLY,
+        addressed: dict[int, dt.datetime] | None = None,
+        answer: str = '{"speak": true, "reply_to": 10}',
+    ) -> tuple[MagicMock, MagicMock, list[Any]]:
+        chain = decides(answer)
+        context, tasks = job_context(database, chain, limits=limits, addressed=addressed)
+        await looked_once(database, context)
+        await spoke(database, bot_ago, kind)
+        await say(database, n, last_ago=said_ago, first_id=10)
+        await chime_handler.check_chats(context)
+        return context, chain, tasks
+
+    @pytest.mark.parametrize("kind", [REPLY, CHIME, CHIME_FOLLOW])
+    async def test_one_message_is_enough_whatever_the_bot_said_last(
+        self, database: Database, monkeypatch: pytest.MonkeyPatch, kind: UsageKind
+    ) -> None:
+        chime_in = AsyncMock(return_value=True)
+        monkeypatch.setattr(chat_handler, "chime_in", chime_in)
+
+        _, chain, tasks = await self.asked(database, kind=kind)
+        await tasks[0]
+
+        payload = chain.complete.await_args.args[0]
+        assert payload[0]["content"] == chime.CHECK_PROMPT
+        assert payload[1]["content"].endswith(chime.FOLLOWING)
+        assert chime_in.await_args.args[2].telegram_message_id == 10
+        assert chime_in.await_args.kwargs["following"] is True
+
+    async def test_it_is_looked_at_once_and_still_counts_towards_a_lull(
+        self, database: Database
+    ) -> None:
+        context, chain, tasks = await self.asked(database, answer='{"speak": false}')
+        await chime_handler.check_chats(context)
+        chain.complete.assert_awaited_once()
+        assert tasks == []
+        state = context.application.bot_data[chime_handler.STATE_KEY]
+        assert state.seen[GROUP] < state.followed[GROUP]
+
+    @pytest.mark.parametrize(
+        ("bot_ago", "said_ago", "n"),
+        [
+            pytest.param(60, 2, 1, id="still typing"),
+            pytest.param(400, 10, 1, id="too long after"),
+            pytest.param(20, 40, 1, id="said before the bot spoke"),
+        ],
+    )
+    async def test_not_yet_or_not_at_all(
+        self, database: Database, bot_ago: float, said_ago: float, n: int
+    ) -> None:
+        _, chain, _ = await self.asked(database, bot_ago=bot_ago, said_ago=said_ago, n=n)
+        chain.complete.assert_not_awaited()
+
+    async def test_a_chat_that_never_pauses_is_not_waited_on_for_ever(
+        self, database: Database
+    ) -> None:
+        _, chain, _ = await self.asked(database, said_ago=2, n=5, answer='{"speak": false}')
+        chain.complete.assert_awaited_once()
+
+    async def test_off_it_waits_for_a_lull_as_before(self, database: Database) -> None:
+        for limits in (LIMITS, dataclasses.replace(FOLLOW_LIMITS, follow_cap=0)):
+            _, chain, _ = await self.asked(database, limits=limits)
+            chain.complete.assert_not_awaited()
+
+    async def test_someone_already_being_answered_comes_first(self, database: Database) -> None:
+        now = {GROUP: dt.datetime.now(tz=dt.UTC)}
+        _, chain, _ = await self.asked(database, addressed=now)
+        chain.complete.assert_not_awaited()
+
+    @pytest.mark.parametrize("stop", ["daily cap", "daily checks", "budget"])
+    async def test_what_stops_one(self, database: Database, stop: str) -> None:
+        if stop == "daily cap":
+            for _ in range(3):
+                await record(database, CHIME_FOLLOW)
+        elif stop == "daily checks":
+            await record(database, CHIME_CHECK)
+        else:
+            await record(database, REMINDER, cost=61.0)
+        limits = dataclasses.replace(
+            FOLLOW_LIMITS, daily_checks=1 if stop == "daily checks" else 100
+        )
+        _, chain, _ = await self.asked(database, limits=limits)
+        chain.complete.assert_not_awaited()
+
+    async def test_it_is_answered_under_its_own_note_and_kind(self, database: Database) -> None:
+        row = await seed(database)
+        chain = a_chain()
+        assert await chat_handler.chime_in(a_bot(), bot_data(database, chain), row, following=True)
+
+        turn = chain.complete.await_args.args[0][-1]["content"]
+        assert FOLLOWING_NOTE in turn
+        assert UNPROMPTED_NOTE not in turn
+        assert (await kinds(database))[-1] == CHIME_FOLLOW
+
+    def test_the_check_sees_what_the_bot_said_however_little_was_kept(self) -> None:
+        long = "word " * 100 + "the end"
+        history = [asked(1, "hi", at=minutes(-9)), answered(2, long, at=minutes(-8))]
+        rows = [row(5, "no it is not", at=minutes(0))]
+
+        plain = chime.check_messages(rows, new={5}, history=history)
+        assert plain.history_lines == 0
+        check = chime.check_messages(rows, new={5}, history=history, following=True)
+        assert check.history_lines == 2
+        assert "the end" in content(check)
+        assert content(check).endswith(chime.FOLLOWING)
+
+    def test_the_status_says_so_only_while_it_is_on(self) -> None:
+        assert "need not tag me" in chime_handler.chiming_on(FOLLOW_LIMITS)
+        assert "need not tag me" not in chime_handler.chiming_on(LIMITS)
