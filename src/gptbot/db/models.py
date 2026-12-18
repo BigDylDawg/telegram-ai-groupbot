@@ -46,6 +46,7 @@ UsageKind = Literal[
     "birthday",
     "cache_warm",
     "lookback",
+    "persona",
     "failed",
 ]
 REPLY: UsageKind = "reply"
@@ -94,6 +95,9 @@ CACHE_WARM: UsageKind = "cache_warm"
 # Reading a group's old conversations for a look back (Phase 51, llm/lookback.py).
 # One row for all the readings of one question. Billed and counted; not a reply.
 LOOKBACK: UsageKind = "lookback"
+# Summing up a character someone saved with /persona (Phase 52). Billed and
+# counted; not a reply.
+PERSONA: UsageKind = "persona"
 # A request that was billed and gave no answer (llm/billed.py). Counted by the
 # budget and the credit; not a reply, and not a completion anyone saw.
 FAILED: UsageKind = "failed"
@@ -221,6 +225,7 @@ class ChatPreference(Base):
     # The /persona voice this chat talks in, by key, or null for the default.
     # A key rather than the text, so editing a voice in chat/persona.py reaches
     # every chat on it, and a key that no longer exists degrades on read.
+    # "saved:<id>" is a row of `saved_personas`.
     persona: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     # The voice someone here wrote with `/persona custom <text>`, in force when
@@ -743,6 +748,34 @@ class WorkspaceFile(Base):
     used_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
+
+
+class SavedPersona(Base):
+    """A whole character someone saved here from a file with /persona (Phase 52).
+
+    Kept until someone deletes it: outside HISTORY_KEEP_DAYS, and untouched by
+    /reset. Defused like any member's text before it is stored. The text is in
+    the system prompt of every reply while the chat is on it; `card`, a few
+    lines, is what /persona shows and a chime check is given.
+    """
+
+    __tablename__ = "saved_personas"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    # Who saved it, so they may change or delete it. Null for an anonymous
+    # admin, and cleared by their /forgetme, which leaves the chat the character.
+    user_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    card: Mapped[str] = mapped_column(Text, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    # A deleted row's ID is never given out again: an old /persona keyboard
+    # names one, and must not switch a chat to some later character.
+    __table_args__ = ({"sqlite_autoincrement": True},)
 
 
 class ModelPrice(Base):

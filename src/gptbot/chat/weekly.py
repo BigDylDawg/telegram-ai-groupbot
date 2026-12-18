@@ -50,6 +50,7 @@ OTHER_KINDS: tuple[tuple[str, str], ...] = (
     ("smoke", "Smoke tests"),
     ("cache_warm", "Cache pings"),
     ("lookback", "Looks back through the chat"),
+    ("persona", "Personas summed up"),
     ("failed", "Attempts billed with no answer"),
 )
 

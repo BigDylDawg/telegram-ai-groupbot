@@ -3,31 +3,18 @@
 from __future__ import annotations
 
 import datetime as dt
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction, ChatType, ParseMode
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
 from gptbot.chat import changelog as changes
-from gptbot.chat.persona import (
-    CUSTOM_KEY,
-    CUSTOM_LABEL,
-    CUSTOM_USAGE,
-    DEFAULT_LABEL,
-    DEFAULT_SUMMARY,
-    PERSONAS,
-    VOICE_KEYS,
-    clean_custom,
-    custom_refusal,
-)
-from gptbot.chat.persona import find as find_persona
 from gptbot.config import Settings
 from gptbot.core.formatting import (
     TELEGRAM_MAX_MESSAGE,
@@ -97,6 +84,7 @@ Send a message and the bot answers. No command needed.
 /roll  roll a die, or let it pick: /roll pizza | tacos | curry
 /search  turn web search on or off for this chat
 /persona  change how the bot talks here, or describe one: /persona talk like a pirate
+/persona NAME  as the caption of a .txt or .md file, or a reply to one: save a whole character
 /retry  redo the last reply, on a different model; /retry shorter steers it
 /remind  set a reminder, like /remind tomorrow at 5pm to call mum, or every 2 hours until 6pm
 /reminders  list and cancel reminders in this chat
@@ -128,6 +116,9 @@ An /rsvp shows each person's name under their answer, and is deleted with
 its answers after {days} days. A birthday is kept until you remove it
 (/birthday off or /forgetme), and on the day the bot wishes you happy
 birthday in the group.
+
+A persona saved from a file stays until someone deletes it under /persona.
+/reset leaves it alone, and /forgetme only forgets that you saved it.
 
 Lines saved with /quote stay in the chat's quote book until someone deletes
 them, longer than the {days} days conversation is kept, and /reset does not
@@ -1752,284 +1743,5 @@ async def on_search_toggled(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     except BadRequest as exc:
         # A stale button naming the state already in force redraws an identical
         # message, which Telegram rejects. The callback is already answered.
-        if "not modified" not in str(exc).lower():
-            raise
-
-
-# /persona callback data carries the preset's key, never a position, for the
-# same reason the /model keyboard carries a model ID: a stale keyboard pointing
-# at a position would silently choose whatever now sits there.
-PERSONA_PREFIX = "persona:"
-DEFAULT_PERSONA = "default"
-DEFAULT_PERSONA_WORDS = frozenset({"default", "normal", "off", "none", "auto", "reset"})
-
-
-@dataclass(frozen=True)
-class VoiceChoice:
-    """What a typed /persona argument resolved to.
-
-    `key` None with `error` None means the default voice. `written` is set
-    when the argument describes the chat's own voice rather than naming one:
-    empty for a bare "custom", which switches back to a voice already written.
-    Check `error` first.
-    """
-
-    key: str | None = None
-    error: str | None = None
-    written: str | None = None
-
-
-CUSTOM_WORD = "custom"
-_COMMAND = re.compile(r"\S+\s*(.*)", re.DOTALL)
-_CUSTOM = re.compile(rf"{CUSTOM_WORD}(?:\s+(.*))?", re.DOTALL | re.IGNORECASE)
-NO_CUSTOM_YET = "No custom voice here yet. Describe one with /persona and how it should talk."
-
-
-def command_argument(text: str) -> str:
-    """Everything after the command, as typed.
-
-    The raw message rather than the split arguments, so the line breaks in a
-    described voice survive, and "/persona@botname" in a group reads the same.
-    """
-    after = _COMMAND.match(text.strip())
-    return after.group(1).strip() if after else ""
-
-
-def resolve_persona(argument: str) -> VoiceChoice:
-    """A preset, the default, or the chat's own voice, from what followed /persona.
-
-    A key matches exactly and a label matches on any fragment, case
-    insensitively, as long as exactly one preset matches. A fragment of more
-    than one is asked about rather than guessed. Anything else describes the
-    chat's own voice, with or without "custom" in front: until 2026-09-23 it
-    was refused as "no persona called that", and the owner's first try at a
-    voice of their own failed that way.
-    """
-    text = argument.strip()
-    explicit = _CUSTOM.fullmatch(text)
-    if explicit is not None:
-        return VoiceChoice(key=CUSTOM_KEY, written=explicit.group(1) or "")
-    wanted = text.casefold()
-    if wanted in DEFAULT_PERSONA_WORDS:
-        return VoiceChoice()
-    matches = [p for p in PERSONAS if wanted == p.key or wanted in p.label.casefold()]
-    if len(matches) == 1:
-        return VoiceChoice(key=matches[0].key)
-    if matches:
-        names = ", ".join(p.key for p in PERSONAS)
-        return VoiceChoice(
-            error=f"That matches more than one persona. Try {names}, default, "
-            "or describe a voice of your own in a few words."
-        )
-    return VoiceChoice(key=CUSTOM_KEY, written=text)
-
-
-def render_persona(current: str | None, written: str | None = None) -> str:
-    """The /persona message body: every voice, with the chat's marked.
-
-    On the chat's own voice, just that voice: every preset's description is
-    for choosing one, and the owner found the list a wall of text under a
-    voice already chosen (2026-09-23). The buttons still switch.
-
-    A voice written here is shown whole, escaped: it is what anyone in the
-    chat put into the prompt, and everyone here should be able to read it.
-    """
-    if current == CUSTOM_KEY and written:
-        return "\n".join(
-            [
-                f"<b>Persona: {escape(CUSTOM_LABEL)}</b>",
-                "",
-                escape(written),
-                "",
-                "Send /persona and a new description to change it, or tap to switch.",
-            ]
-        )
-    lines = ["<b>Persona</b>", ""]
-    options = [
-        (None, DEFAULT_LABEL, DEFAULT_SUMMARY),
-        *((p.key, p.label, p.summary) for p in PERSONAS),
-    ]
-    if written:
-        options.append((CUSTOM_KEY, CUSTOM_LABEL, written))
-    for key, label, summary in options:
-        mark = "✓ " if key == current else ""
-        lines.append(f"{mark}<b>{escape(label)}</b>: {escape(summary)}")
-    lines += [
-        "",
-        "Tap to change how the bot talks in this chat. It applies to everyone here. "
-        "Asked in a message to act like something else, the bot plays along lightly "
-        "for that reply and keeps to this voice.",
-        "",
-        "Or describe your own: /persona and how it should talk, like /persona talk like a pirate.",
-    ]
-    return "\n".join(lines)
-
-
-def render_confirmation(current: str | None, written: str | None = None) -> str:
-    """What a typed /persona says back: the voice now in force, and nothing else."""
-    if current == CUSTOM_KEY and written:
-        label, about = CUSTOM_LABEL, written
-    else:
-        chosen = find_persona(current)
-        label, about = (
-            (chosen.label, chosen.summary) if chosen else (DEFAULT_LABEL, DEFAULT_SUMMARY)
-        )
-    return "\n".join(
-        [
-            f"<b>Persona: {escape(label)}</b>",
-            "",
-            escape(about),
-            "",
-            "Send /persona to see every voice.",
-        ]
-    )
-
-
-def persona_keyboard(current: str | None, *, written: bool = False) -> InlineKeyboardMarkup:
-    """One button per voice plus Default, two to a row, the chat's ticked.
-
-    Custom only when a voice has been written here to switch back to.
-    """
-    options = [(DEFAULT_PERSONA, DEFAULT_LABEL), *((p.key, p.label) for p in PERSONAS)]
-    if written:
-        options.append((CUSTOM_KEY, CUSTOM_LABEL))
-    buttons = []
-    for key, label in options:
-        chosen = current is None if key == DEFAULT_PERSONA else key == current
-        mark = "✓ " if chosen else ""
-        buttons.append(
-            InlineKeyboardButton(f"{mark}{label}", callback_data=f"{PERSONA_PREFIX}{key}")
-        )
-    return InlineKeyboardMarkup([buttons[i : i + COLUMNS] for i in range(0, len(buttons), COLUMNS)])
-
-
-async def _apply_persona(db: AsyncSession, chat_id: int, key: str | None, *, via: str) -> None:
-    await preferences.set_persona(db, chat_id, key)
-    log.info("persona_set", chat_id=chat_id, persona=key, via=via)
-
-
-async def persona(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Show this chat's voice with buttons to change it.
-
-    `/persona roast` and `/persona default` set it without the buttons. Open to
-    anyone allowlisted, like a free pin: it changes how the bot talks, not what
-    it spends.
-    """
-    message = update.effective_message
-    if message is None:
-        return
-
-    database = cast(Database, context.application.bot_data[DB_KEY])
-    argument = command_argument(message.text or "")
-    if argument:
-        choice = resolve_persona(argument)
-        if choice.error is not None:
-            # Logged, so a refusal does not read in the log like a command
-            # that never arrived.
-            log.info("persona_rejected", chat_id=message.chat_id, reason="ambiguous")
-            await reply(message, choice.error)
-            return
-        if choice.written is not None:
-            if not await _apply_written(database, message, choice.written):
-                return
-        else:
-            async with database.session() as db:
-                await _apply_persona(db, message.chat_id, choice.key, via="command")
-
-    async with database.session() as db:
-        current = await preferences.effective_persona(
-            db, message.chat_id, VOICE_KEYS, custom_key=CUSTOM_KEY
-        )
-        stored = await preferences.custom_voice(db, message.chat_id)
-
-    if argument:
-        # Set by typing: a confirmation, no buttons. The owner found the
-        # keyboard clutter under a voice just chosen (2026-09-23); a bare
-        # /persona is where the list and the buttons are.
-        await reply(message, render_confirmation(current, stored), parse_mode=ParseMode.HTML)
-        return
-    await reply(
-        message,
-        render_persona(current, stored),
-        parse_mode=ParseMode.HTML,
-        reply_markup=persona_keyboard(current, written=bool(stored)),
-    )
-
-
-async def _apply_written(database: Database, message: Message, written: str) -> bool:
-    """Set a written voice, or switch back to one. False when refused, having said why.
-
-    Open to anyone allowlisted, the owner's choice on 2026-09-23, like the
-    presets. Logged by length, never the text.
-    """
-    text = clean_custom(written)
-    async with database.session() as db:
-        if not text:
-            if not await preferences.custom_voice(db, message.chat_id):
-                log.info("persona_rejected", chat_id=message.chat_id, reason="nothing written")
-                await reply(message, CUSTOM_USAGE)
-                return False
-            await _apply_persona(db, message.chat_id, CUSTOM_KEY, via="command")
-            return True
-        refusal = custom_refusal(text)
-        if refusal is not None:
-            log.info(
-                "persona_rejected", chat_id=message.chat_id, reason="too long", chars=len(text)
-            )
-            await reply(message, refusal)
-            return False
-        await preferences.set_custom_voice(db, message.chat_id, CUSTOM_KEY, text)
-    log.info(
-        "persona_set", chat_id=message.chat_id, persona=CUSTOM_KEY, via="written", chars=len(text)
-    )
-    return True
-
-
-async def on_persona_selected(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """A tap on the /persona keyboard. Stores the voice and moves the tick.
-
-    The list stays rather than collapsing as /model's does: trying the voices
-    out is the point, and a dead end after each tap would get in the way.
-    """
-    query = update.callback_query
-    chat = update.effective_chat
-    if query is None or query.data is None or chat is None:
-        return
-
-    database = cast(Database, context.application.bot_data[DB_KEY])
-    selected = query.data.removeprefix(PERSONA_PREFIX)
-    key = None if selected == DEFAULT_PERSONA else selected
-
-    async with database.session() as db:
-        stored = await preferences.custom_voice(db, chat.id)
-
-    if key is not None and key not in VOICE_KEYS:
-        # A keyboard from before a preset was renamed or removed.
-        log.info("persona_rejected", chat_id=chat.id, persona=selected, reason="not defined")
-        await query.answer(
-            "That persona no longer exists. Showing the current list.", show_alert=True
-        )
-    elif key == CUSTOM_KEY and not stored:
-        await query.answer(NO_CUSTOM_YET, show_alert=True)
-    else:
-        async with database.session() as db:
-            await _apply_persona(db, chat.id, key, via="button")
-        chosen = find_persona(key)
-        label = CUSTOM_LABEL if key == CUSTOM_KEY else chosen.label if chosen else DEFAULT_LABEL
-        await query.answer(f"Now talking as {label}.")
-
-    async with database.session() as db:
-        current = await preferences.effective_persona(
-            db, chat.id, VOICE_KEYS, custom_key=CUSTOM_KEY
-        )
-
-    try:
-        await query.edit_message_text(
-            render_persona(current, stored),
-            parse_mode=ParseMode.HTML,
-            reply_markup=persona_keyboard(current, written=bool(stored)),
-        )
-    except BadRequest as exc:
-        # Tapping the voice already in force redraws an identical message.
         if "not modified" not in str(exc).lower():
             raise

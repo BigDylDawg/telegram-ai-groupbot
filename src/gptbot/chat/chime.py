@@ -35,7 +35,15 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from gptbot.chat.persona import CUSTOM_END, CUSTOM_START, Custom, find
+from gptbot.chat.persona import (
+    CHARACTER_END,
+    CHARACTER_START,
+    CUSTOM_END,
+    CUSTOM_START,
+    Character,
+    Custom,
+    find,
+)
 from gptbot.chat.tokens import estimate_tokens
 from gptbot.core.identity import as_brief
 from gptbot.db.models import Chatter, StoredMessage
@@ -374,7 +382,9 @@ def preamble(*, name: str, username: str | None, voice: str | Custom | None) -> 
     its chosen voice gives it, and the check cannot notice someone talking
     about it by a name it was never told. `voice` is what the chat's turns
     use (handlers/chat.py chat_voice): a preset is named by its label, and a
-    written voice is given as written, fenced as the system prompt fences it.
+    written voice is given as written, fenced as the system prompt fences it. A
+    saved character is given as its name and card: whole, it would leave the
+    check no room for the conversation it is judging.
 
     The same bytes on every check in a chat until its voice changes, so the
     cached prefix reaches past the fixed prompt. Like everything the model is
@@ -382,7 +392,15 @@ def preamble(*, name: str, username: str | None, voice: str | Custom | None) -> 
     """
     handle = f" (@{username})" if username else ""
     lines = [IDENTITY, f"You are {name}{handle}."]
-    if isinstance(voice, Custom):
+    if isinstance(voice, Character):
+        lines += [
+            "Someone in the chat wrote the character you play here, and people may call "
+            "you by its name:",
+            CHARACTER_START,
+            f"{voice.name}: {voice.card}",
+            CHARACTER_END,
+        ]
+    elif isinstance(voice, Custom):
         lines += [
             "Someone in the chat wrote the voice you use here, and people may call you "
             "by a name it gives you:",

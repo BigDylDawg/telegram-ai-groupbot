@@ -216,7 +216,7 @@ whose admins you trust with that, or keep the budget low.
 | `/effort` | Show or set how hard Claude thinks before it answers in this chat: `/effort low`, `medium`, `high`, or `auto` for `LLM_CLAUDE_EFFORT` | Anyone to see it; owner or a group admin to change it |
 | `/modellist` | Browse the most capable models on OpenRouter within your price ceilings, or pin one by exact ID: `/modellist vendor/model` | Same as `/model` |
 | `/compare` | Ask this chat's model and a second one, picked from buttons, the same question: `/compare what's the best pizza topping?`. Both answers are shown with their model tag and neither is kept as conversation | Anyone allowed; past the monthly budget, free models only |
-| `/persona` | Pick a voice for this chat: chill friend, roast mode, hype, straight talker, or default. Or write your own: `/persona talk like a 1920s radio announcer` | |
+| `/persona` | Pick a voice for this chat: chill friend, roast mode, hype, straight talker, or default. Or write your own: `/persona talk like a 1920s radio announcer`. Or save a whole character: send a `.txt` or `.md` file with `/persona Name` as the caption | |
 | `/search` | Show or change whether the bot may search the web in this chat: `/search on`, `/search off` | |
 
 **Reminders and memory**
@@ -704,6 +704,16 @@ request about tone, so it cannot switch off the bot's rules. `/persona` shows it
 in full so everyone can see what was written. Once a chat has chosen a voice, a
 request in a message to "act like" something else colours that one reply and
 the chosen voice carries on.
+
+For a whole character, with facts, habits and limits of its own, write it in a
+`.txt` or `.md` file and send it with `/persona Name` as the caption, or reply to
+the file with that. Up to 12,000 characters, ten to a chat, each a button under
+`/persona` and kept until its saver or an owner deletes it. The bot's own rules
+still apply: asked sincerely it says it is an AI, it drops the act for someone
+in trouble, and it writes nothing to be passed off as a real person's. With
+chiming on, a short summary of the character decides what draws it in. Every
+reply carries the whole text, so a long one costs a little more: about 2.6 cents on
+the first Claude Opus reply after a quiet hour, and under a tenth of a cent after that.
 
 In a group, replies default to a few sentences, the way a friend in a group
 chat answers, unless someone asks for an explanation or other substance.

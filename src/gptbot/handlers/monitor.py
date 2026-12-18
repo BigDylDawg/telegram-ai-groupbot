@@ -18,7 +18,17 @@ from telegram.ext import ContextTypes
 from gptbot.chat import chatter as window
 from gptbot.core.identity import CHAT_OWNER_ROLES
 from gptbot.core.reply import reply
-from gptbot.db import archive, birthdays, chatter, notes, preferences, quotes, rsvps, workspaces
+from gptbot.db import (
+    archive,
+    birthdays,
+    chatter,
+    notes,
+    personas,
+    preferences,
+    quotes,
+    rsvps,
+    workspaces,
+)
 from gptbot.db.session import Database
 from gptbot.handlers.archive import archived
 from gptbot.handlers.chat import CHATTER_PURGE_KEY, DB_KEY, albums_of, allowlisted_group
@@ -228,6 +238,8 @@ async def opt_out(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         born = await birthdays.remove(db, message.chat_id, user_id)
         # And the sandboxes holding files of theirs (Phase 43).
         boxes = await workspaces.forget_person(db, message.chat_id, user_id)
+        # And whose the characters they saved are, not the characters (Phase 52).
+        unsigned = await personas.forget_person(db, message.chat_id, user_id)
         # And what the group keeps for good (Phase 51), now and from any export.
         old = await archive.forget_person(
             db, message.chat_id, user_id, now=dt.datetime.now(tz=dt.UTC)
@@ -243,6 +255,7 @@ async def opt_out(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         rsvp_answers=answered,
         birthday=born,
         workspace_files=boxes,
+        personas_unsigned=unsigned,
         archive=old,
     )
     said = OPTED_OUT.format(name=name, removed=removed) if new else ALREADY_OUT.format(name=name)

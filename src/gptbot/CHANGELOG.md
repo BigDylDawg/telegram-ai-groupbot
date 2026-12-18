@@ -10,6 +10,11 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.15
+
+- /persona can hold whole characters now, not just a short voice. Write one in a .txt or .md file, send it with /persona and a name as the caption, and I become them. I keep up to ten in a chat, and each gets a button under /persona.
+- If I join in on my own here, the character decides what draws me in.
+
 ## 2026.12.17.14
 
 - Ask for a look back at a month or a year in a group with its whole history turned on, and I read whole conversations first. I tell fewer things now, and each with what led to it and how it ended. It takes me a little longer.

@@ -34,6 +34,7 @@ from gptbot.db.models import (
     Reminder,
     Rsvp,
     RsvpAnswer,
+    SavedPersona,
     StoredMessage,
     UsageRecord,
     WorkspaceFile,
@@ -121,6 +122,7 @@ async def seed(database: Database, chat_id: int) -> None:
                     name="scores.xlsx",
                     telegram_message_id=43,
                 ),
+                SavedPersona(chat_id=chat_id, user_id=7, name="Kite", card="k", text="kites"),
             ]
         )
         await db.flush()
@@ -152,6 +154,7 @@ PER_CHAT = (
     WorkspaceFile,
     ArchivedMessage,
     ArchiveForgotten,
+    SavedPersona,
 )
 
 

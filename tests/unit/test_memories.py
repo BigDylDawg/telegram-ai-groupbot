@@ -126,6 +126,7 @@ class TestTheNote:
         prompts = [system_prompt(None), *(system_prompt(p.key) for p in PERSONAS)]
         headers = [remembered.HEADER, recall.HEADER, recall.FOOTER]
         headers += [voice.CUSTOM_PREAMBLE, voice.CUSTOM_START, voice.CUSTOM_END]
+        headers += [voice.CHARACTER_PREAMBLE, voice.CHARACTER_START, voice.CHARACTER_END]
         # search_history's description and its notes are the one place the model
         # is told older messages can be searched, the owner's choice on
         # 2026-11-24 (Phase 22). They still name no command.

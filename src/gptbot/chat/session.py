@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from gptbot.chat import recall
 from gptbot.chat.defuse import defuse, enclosed
-from gptbot.chat.persona import Custom, system_prompt
+from gptbot.chat.persona import Custom, system_prompt, uncharged_tokens
 from gptbot.chat.tokens import estimate_message_tokens, estimate_tokens
 from gptbot.db.models import StoredMessage
 from gptbot.llm.client import Message
@@ -387,6 +387,7 @@ def _plan(
     chatter_cost = estimate_tokens(chatter) + 1 if chatter is not None else 0
     fixed_cost = (
         estimate_message_tokens(system_text)
+        - uncharged_tokens(persona)
         + estimate_message_tokens(steady)
         + max(chatter_reserve, chatter_cost)
         + (recall_reserve + 1 if recall_reserve else 0)

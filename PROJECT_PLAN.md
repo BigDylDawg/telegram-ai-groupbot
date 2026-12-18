@@ -218,8 +218,9 @@ src/gptbot/
 
   handlers/
     chat.py          the conversational handler, and /retry
-    commands.py      /start /help /reset /model /modellist /search /persona /stats,
+    commands.py      /start /help /reset /model /modellist /search /stats,
                      and the conversation retention purge
+    personas.py      /persona, its buttons, and saving a character from a file (5.40)
     reminders.py     /remind, /reminders, and the delivery job
     memories.py      /remember, /memory, /forgetme, and their buttons
     monitor.py       /monitor, /optout, /optin, the chatter purge, the join notice
@@ -245,6 +246,7 @@ src/gptbot/
     reminders.py     reminders still pending
     usage.py         tokens, cost and cache reads, per chat and per month
     memories.py      facts about people, per chat
+    personas.py      characters saved from a file, per chat
     chatter.py       a monitored group's kept messages, and who opted out
     traffic.py       counted group traffic, one row per chat per day
     recall.py        the FTS5 index over conversation, searching it and scrubbing it
@@ -4038,6 +4040,47 @@ Acceptance: nothing is kept or searched for a chat not listed; another provider
 is never sent a find, on a first attempt or a failover; `/forgetme` and
 `/optout` leave no word in the index's bytes; an export never restores either;
 downgrading to 0034 removes the tables.
+
+### 5.40 Phase 52: whole characters
+
+A written voice (5.4) is at most 1,250 characters and framed as tone. Asked for
+on 2026-12-17: personas with a history, facts, habits and limits of their own,
+several to a chat.
+
+- **Adding one.** A `.txt` or `.md` file with `/persona <name>` as its caption, or
+  that in a reply to a file. Without a name it takes the file's. Up to 12,000
+  characters, ten to a chat. Open to anyone allowlisted, the owner's choice.
+- **Using one.** A button and a name under `/persona`, beside the presets. Typing
+  part of the name is enough. Under the one in force: Full text, and Delete for
+  its saver or an owner.
+- **The prompt.** A preamble of its own after the one every voice has. It says the
+  character may be more than tone, that several people are talking, that tools and
+  correct answers still apply, and the three places any act stops.
+- **The card.** About 50 words by the chime check's chain: who it is, how it talks,
+  what draws it in. It is what `/persona` shows and what a chime check is given.
+- **History.** The character is not charged to `LLM_HISTORY_TOKEN_BUDGET`.
+
+Measured 2026-12-17 on Opus 5.5 at medium effort, with a 9,311-character character
+(3,239 tokens) and invented messages. Against the same character cut to a written
+voice's length, on 12 messages each: the whole one answered another language in that
+language where the short one used English, and ended 1 of 7 replies in a conversation
+with a question against 7 of 7: the rules about both had not fitted. Both kept one
+nickname a person. Both said they were an AI when sincerely asked, would not write a
+post to pass as a real person's, and dropped the act for someone in trouble. So did
+small free models, on one message of each kind; the paid OpenRouter models were not
+tried. Each reply costs about $0.0007 more with the cache warm and $0.026 more cold.
+Summing one up: $0.0004 and 2.6 seconds on Haiku 5.5. Given the card, a chime check
+spoke on the 3 of 8 invented lulls that touched the character's subjects, named it or
+asked a question, and on 1 of 8 with no character; it stayed out of sad news and small
+talk both ways.
+
+Known limit: nothing is kept between messages but the conversation, so a
+character cannot hold a secret, such as a hand of cards, from one reply to the next.
+
+Acceptance: a file over 4,096 characters arrives whole in the system prompt; a check
+sees every message it would with no character; the history window is the same size on a
+long character as on a short one; another chat's character cannot be reached by a
+button; downgrading to 0035 removes the table and puts those chats on the default.
 
 ---
 

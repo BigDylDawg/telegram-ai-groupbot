@@ -709,3 +709,35 @@ async def test_0035_builds_the_archive_the_models_do_and_downgrades(tmp_path: Pa
 
     await asyncio.to_thread(migrate, url_for(migrated), "0034", down=True)
     assert not any(name.startswith("archive") for name in tables_in(migrated))
+
+
+async def test_0036_builds_the_table_the_models_do_and_downgrades(tmp_path: Path) -> None:
+    from gptbot.db.session import Database
+
+    def schema(path: Path) -> dict[str, str]:
+        with connect(path) as db:
+            rows = list(db.execute("select name, sql from sqlite_master where sql is not null"))
+        return {n: " ".join(sql.split()) for n, sql in rows if "saved_personas" in n}
+
+    migrated, created = tmp_path / "migrated.db", tmp_path / "created.db"
+    await upgrade_to_head(url_for(migrated))
+    database = Database(url_for(created))
+    await database.create_all()
+    await database.aclose()
+    assert set(schema(migrated)) == {"saved_personas", "ix_saved_personas_chat_id"}
+    for path in (migrated, created):
+        # An ID is never given out twice: an old button names one.
+        assert "AUTOINCREMENT" in schema(path)["saved_personas"]
+
+    # The older code knows no saved character, and keeps everything else chosen.
+    with connect(migrated) as db:
+        db.execute(
+            "insert into chat_preferences (chat_id, persona, web_search, watch, chime, updated_at)"
+            " values (1, 'saved:3', 1, 0, 0, '2026-12-17'), (2, 'roast', 1, 0, 0, '2026-12-17')"
+        )
+        db.commit()
+    await asyncio.to_thread(migrate, url_for(migrated), "0035", down=True)
+    assert "saved_personas" not in tables_in(migrated)
+    with connect(migrated) as db:
+        kept = list(db.execute("select chat_id, persona from chat_preferences order by chat_id"))
+    assert kept == [(1, None), (2, "roast")]

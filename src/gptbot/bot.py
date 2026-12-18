@@ -54,6 +54,7 @@ from gptbot.handlers import (
     memories,
     monitor,
     notes,
+    personas,
     quotes,
     reminders,
     rsvp,
@@ -547,7 +548,15 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
         CommandHandler("modellist", guard(commands.modellist), filters=new_only)
     )
     application.add_handler(CommandHandler("search", guard(commands.search), filters=new_only))
-    application.add_handler(CommandHandler("persona", guard(commands.persona), filters=new_only))
+    application.add_handler(CommandHandler("persona", guard(personas.persona), filters=new_only))
+    # A character sent as a file, the command in its caption, which a
+    # CommandHandler does not read. Before the attachments handler below.
+    application.add_handler(
+        MessageHandler(
+            filters.Document.ALL & filters.CaptionRegex(personas.CAPTION) & new_only,
+            guard(personas.from_caption),
+        )
+    )
     # In handlers/chat.py rather than commands.py: a retry is a whole turn, and
     # it runs through the same pipeline as a message.
     application.add_handler(CommandHandler("retry", guard(chat.retry), filters=new_only))
@@ -639,7 +648,7 @@ def build(settings: Settings) -> Application:  # type: ignore[type-arg]
     )
     application.add_handler(
         CallbackQueryHandler(
-            guard(commands.on_persona_selected), pattern=f"^{commands.PERSONA_PREFIX}"
+            guard(personas.on_persona_selected), pattern=f"^{personas.PERSONA_PREFIX}"
         )
     )
     # Cancel buttons on a /remind confirmation and on the /reminders list.

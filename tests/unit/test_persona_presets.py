@@ -14,7 +14,7 @@ from gptbot.chat.session import build
 from gptbot.db import preferences
 from gptbot.db.session import Database
 from gptbot.handlers import chat as chat_handler
-from gptbot.handlers import commands
+from gptbot.handlers import personas
 from gptbot.llm.client import Completion
 
 
@@ -98,12 +98,12 @@ class TestPrompts:
     def test_every_key_fits_in_callback_data(self) -> None:
         """Telegram caps callback data at 64 bytes."""
         for preset in voices.PERSONAS:
-            assert len(f"{commands.PERSONA_PREFIX}{preset.key}".encode()) <= 64
+            assert len(f"{personas.PERSONA_PREFIX}{preset.key}".encode()) <= 64
 
     def test_no_preset_is_named_like_the_default(self) -> None:
         """A key of "default" would be unreachable: it means the default voice."""
-        assert commands.DEFAULT_PERSONA not in voices.PERSONA_KEYS
-        assert not voices.PERSONA_KEYS & commands.DEFAULT_PERSONA_WORDS
+        assert personas.DEFAULT_PERSONA not in voices.PERSONA_KEYS
+        assert not voices.PERSONA_KEYS & personas.DEFAULT_PERSONA_WORDS
 
     def test_a_group_gets_a_few_sentences_unless_someone_asked_for_more(self) -> None:
         """Replies ran long while the base prompt said long answers were fine.
@@ -142,17 +142,17 @@ class TestResolvePersona:
         ],
     )
     def test_a_key_or_a_label_fragment_resolves(self, argument: str, key: str) -> None:
-        assert commands.resolve_persona(argument).key == key
+        assert personas.resolve_persona(argument).key == key
 
     @pytest.mark.parametrize("word", ["default", "normal", "off", "Reset"])
     def test_the_default_words_mean_no_preset(self, word: str) -> None:
-        choice = commands.resolve_persona(word)
+        choice = personas.resolve_persona(word)
         assert choice.key is None
         assert choice.error is None
 
     def test_anything_else_describes_a_voice_of_its_own(self) -> None:
         """Refused until 2026-09-23, which is how the owner's first try failed."""
-        choice = commands.resolve_persona("talk like a pirate")
+        choice = personas.resolve_persona("talk like a pirate")
         assert (choice.key, choice.written, choice.error) == (
             voices.CUSTOM_KEY,
             "talk like a pirate",
@@ -160,7 +160,7 @@ class TestResolvePersona:
         )
 
     def test_an_ambiguous_fragment_asks_rather_than_guesses(self) -> None:
-        choice = commands.resolve_persona("e")
+        choice = personas.resolve_persona("e")
         assert choice.key is None
         assert choice.error is not None
 
@@ -170,7 +170,7 @@ class TestPersonaCommand:
         self, database: Database, reply: AsyncMock
     ) -> None:
         update, args = command()
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         markup = reply.await_args.kwargs["reply_markup"]
         assert len([b for row in markup.inline_keyboard for b in row]) == len(voices.PERSONAS) + 1
@@ -178,7 +178,7 @@ class TestPersonaCommand:
 
     async def test_a_typed_name_sets_it(self, database: Database, reply: AsyncMock) -> None:
         update, args = command("roast")
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert await stored(database) == "roast"
         assert reply.await_args.args[0].startswith("<b>Persona: Roast mode</b>")
@@ -190,7 +190,7 @@ class TestPersonaCommand:
             await preferences.set_persona(db, 7, "hype")
 
         update, args = command("default")
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert await stored(database) is None
 
@@ -202,7 +202,7 @@ class TestPersonaCommand:
             await preferences.set_persona(db, 7, "hype")
 
         update, args = command("talk", "like", "a", "pirate")
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert await stored(database) == voices.CUSTOM_KEY
         assert await voice_text(database) == "talk like a pirate"
@@ -215,7 +215,7 @@ class TestPersonaCommand:
             await preferences.set_persona(db, 7, "hype")
 
         update, args = command("e")
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert await stored(database) == "hype"
         assert "more than one persona" in reply.await_args.args[0]
@@ -227,7 +227,7 @@ class TestPersonaCommand:
             await preferences.set_persona(db, 7, "retired")
 
         update, args = command()
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert ticked(reply.await_args.kwargs["reply_markup"]) == ["✓ Default"]
         assert await stored(database) is None
@@ -236,7 +236,7 @@ class TestPersonaCommand:
 class TestOnPersonaSelected:
     async def test_a_tap_stores_the_voice_and_moves_the_tick(self, database: Database) -> None:
         update = tap("persona:straight")
-        await commands.on_persona_selected(update, context_for(database))
+        await personas.on_persona_selected(update, context_for(database))
 
         assert await stored(database) == "straight"
         update.callback_query.answer.assert_awaited_once()
@@ -247,7 +247,7 @@ class TestOnPersonaSelected:
         async with database.session() as db:
             await preferences.set_persona(db, 7, "roast")
 
-        await commands.on_persona_selected(tap("persona:default"), context_for(database))
+        await personas.on_persona_selected(tap("persona:default"), context_for(database))
 
         assert await stored(database) is None
 
@@ -255,7 +255,7 @@ class TestOnPersonaSelected:
         self, database: Database
     ) -> None:
         update = tap("persona:retired")
-        await commands.on_persona_selected(update, context_for(database))
+        await personas.on_persona_selected(update, context_for(database))
 
         assert await stored(database) is None
         assert update.callback_query.answer.await_args.kwargs.get("show_alert") is True
@@ -263,14 +263,14 @@ class TestOnPersonaSelected:
 
     async def test_tapping_the_current_voice_is_not_an_error(self, database: Database) -> None:
         update = tap("persona:roast", edit_error=BadRequest("Message is not modified"))
-        await commands.on_persona_selected(update, context_for(database))
+        await personas.on_persona_selected(update, context_for(database))
 
         update.callback_query.answer.assert_awaited_once()
 
     async def test_a_real_edit_failure_still_propagates(self, database: Database) -> None:
         update = tap("persona:roast", edit_error=BadRequest("Can't parse entities"))
         with pytest.raises(BadRequest):
-            await commands.on_persona_selected(update, context_for(database))
+            await personas.on_persona_selected(update, context_for(database))
 
 
 class TestTheVoiceReachesTheTurn:
@@ -414,11 +414,11 @@ class TestWrittenVoice:
         ],
     )
     def test_how_what_follows_is_read(self, text: str, key: str, written: str | None) -> None:
-        choice = commands.resolve_persona(commands.command_argument(text))
+        choice = personas.resolve_persona(personas.command_argument(text))
         assert (choice.key, choice.written) == (key, written)
 
     def test_nothing_after_the_command_is_nothing(self) -> None:
-        assert commands.command_argument("/persona") == ""
+        assert personas.command_argument("/persona") == ""
 
 
 class TestCustomCommand:
@@ -427,7 +427,7 @@ class TestCustomCommand:
     ) -> None:
         update, args = written(f"/persona custom {PIRATE}")
 
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert await stored(database) == voices.CUSTOM_KEY
         assert await voice_text(database) == PIRATE
@@ -441,7 +441,7 @@ class TestCustomCommand:
         """The descriptions are for choosing, not for a voice already chosen."""
         for text in (f"/persona {PIRATE}", "/persona"):
             update, args = written(text)
-            await commands.persona(update, context_for(database, args))
+            await personas.persona(update, context_for(database, args))
 
         body = reply.await_args.args[0]
         assert PIRATE in body
@@ -454,7 +454,7 @@ class TestCustomCommand:
     async def test_it_is_shown_escaped(self, database: Database, reply: AsyncMock) -> None:
         update, args = written("/persona custom <b>loud</b> & proud")
 
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert "&lt;b&gt;loud&lt;/b&gt; &amp; proud" in reply.await_args.args[0]
 
@@ -463,7 +463,7 @@ class TestCustomCommand:
     ) -> None:
         update, args = written("/persona custom " + "x" * (voices.MAX_CUSTOM_CHARS + 1))
 
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert await stored(database) is None and await voice_text(database) is None
         assert "Keep a custom voice" in reply.await_args.args[0]
@@ -473,7 +473,7 @@ class TestCustomCommand:
     ) -> None:
         update, args = written("/persona custom")
 
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
 
         assert reply.await_args.args[0] == voices.CUSTOM_USAGE
         assert await stored(database) is None
@@ -483,7 +483,7 @@ class TestCustomCommand:
     ) -> None:
         for text in (f"/persona custom {PIRATE}", "/persona roast", "/persona"):
             update, args = written(text)
-            await commands.persona(update, context_for(database, args))
+            await personas.persona(update, context_for(database, args))
 
         assert await stored(database) == "roast"
         assert await voice_text(database) == PIRATE
@@ -493,7 +493,7 @@ class TestCustomCommand:
         assert voices.CUSTOM_LABEL in buttons
 
         update, args = written("/persona custom")
-        await commands.persona(update, context_for(database, args))
+        await personas.persona(update, context_for(database, args))
         assert await stored(database) == voices.CUSTOM_KEY
 
     async def test_the_row_survives_going_back_to_default(
@@ -502,7 +502,7 @@ class TestCustomCommand:
         """A row holding only a written voice is still a choice, and is not deleted."""
         for text in (f"/persona custom {PIRATE}", "/persona default"):
             update, args = written(text)
-            await commands.persona(update, context_for(database, args))
+            await personas.persona(update, context_for(database, args))
 
         assert await stored(database) is None
         assert await voice_text(database) == PIRATE
@@ -523,20 +523,20 @@ class TestCustomButton:
         async with database.session() as db:
             await preferences.set_custom_voice(db, 7, voices.CUSTOM_KEY, PIRATE)
             await preferences.set_persona(db, 7, "hype")
-        update = tap(f"{commands.PERSONA_PREFIX}{voices.CUSTOM_KEY}")
+        update = tap(f"{personas.PERSONA_PREFIX}{voices.CUSTOM_KEY}")
 
-        await commands.on_persona_selected(update, context_for(database))
+        await personas.on_persona_selected(update, context_for(database))
 
         assert await stored(database) == voices.CUSTOM_KEY
         update.callback_query.answer.assert_awaited_with(f"Now talking as {voices.CUSTOM_LABEL}.")
 
     async def test_with_nothing_written_it_says_so(self, database: Database) -> None:
-        update = tap(f"{commands.PERSONA_PREFIX}{voices.CUSTOM_KEY}")
+        update = tap(f"{personas.PERSONA_PREFIX}{voices.CUSTOM_KEY}")
 
-        await commands.on_persona_selected(update, context_for(database))
+        await personas.on_persona_selected(update, context_for(database))
 
         assert await stored(database) is None
-        update.callback_query.answer.assert_awaited_with(commands.NO_CUSTOM_YET, show_alert=True)
+        update.callback_query.answer.assert_awaited_with(personas.NO_CUSTOM_YET, show_alert=True)
 
 
 class TestAWrittenVoiceReachesTheTurn:

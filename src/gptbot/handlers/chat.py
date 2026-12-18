@@ -34,7 +34,8 @@ from gptbot.chat import recall as recollection
 from gptbot.chat import session as conversation
 from gptbot.chat.defuse import defuse, enclosed, in_label
 from gptbot.chat.depth import asks_to_think_hard
-from gptbot.chat.persona import CUSTOM_KEY, VOICE_KEYS, Custom
+from gptbot.chat.persona import CUSTOM_KEY, VOICE_KEYS, Character, Custom
+from gptbot.chat.persona import logged as voice_logged
 from gptbot.chat.persona import voice as persona_voice
 from gptbot.chat.receipts import Receipts, link_base
 from gptbot.chat.session import QuotedMessage
@@ -70,7 +71,17 @@ from gptbot.core.rich import MAX_RICH_CHARS, edit_to_rich, reply_rich, rich_text
 from gptbot.core.streaming import StreamRenderer, taken_over
 from gptbot.core.traffic import TrafficCounter
 from gptbot.core.typing_indicator import TypingIndicator
-from gptbot.db import chatter, history, memories, notes, preferences, recall, usage, workspaces
+from gptbot.db import (
+    chatter,
+    history,
+    memories,
+    notes,
+    personas,
+    preferences,
+    recall,
+    usage,
+    workspaces,
+)
 from gptbot.db.models import CHIME, DRAWING, IMAGE, REPLY, Chatter, StoredMessage, UsageKind
 from gptbot.db.reminders import utc
 from gptbot.db.session import Database
@@ -889,8 +900,13 @@ async def chat_voice(db: AsyncSession, chat_id: int) -> str | Custom | None:
     Checked against the presets that exist, clearing a stale key and logging
     `persona_stale`, and a written key without its text is stale too. The one
     way a turn or a chime check reads the voice, so the two cannot disagree
-    about who the bot is in a chat.
+    about who the bot is in a chat. A saved character (Phase 52) is read by the
+    same key, and one that was deleted is as stale as a retired preset.
     """
+    saved = await personas.by_key(db, chat_id, await preferences.get_persona(db, chat_id))
+    if saved is not None:
+        # Defused on read too, like a written voice: it never ages out.
+        return Character(text=defuse(saved.text), name=saved.name, card=defuse(saved.card))
     key = await preferences.effective_persona(db, chat_id, VOICE_KEYS, custom_key=CUSTOM_KEY)
     written = await preferences.custom_voice(db, chat_id) if key == CUSTOM_KEY else None
     return persona_voice(key, written)
@@ -3161,8 +3177,9 @@ def _log_replied(
         quoted=quoted,
         # Which voice answered, since it changes the system prompt and so what
         # the cache can reuse. None is the default. A written voice logs as its
-        # key, never its text, which is what someone in the chat wrote.
-        persona=CUSTOM_KEY if isinstance(persona, Custom) else persona,
+        # key, never its text, which is what someone in the chat wrote, and a
+        # saved character as "saved", never its name.
+        persona=voice_logged(persona),
         # Searches this reply ran, and the sources shown for them. The fee is
         # already inside cost_usd; the count is what says why a reply cost
         # several times its neighbours.

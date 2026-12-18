@@ -954,6 +954,32 @@ If a change makes one of these tests fail, the change is wrong.
   and fenced (`clean_custom` strips the markers so it cannot end early). Log
   it as `persona=custom`, never its text, and show it escaped. A row holding
   only written text is still a choice: `_drop_if_empty` must not delete it.
+- **A whole character is saved from a file, and only its card goes everywhere.**
+  (Phase 52, 2026-12-17, PROJECT_PLAN.md 5.40, `handlers/personas.py`,
+  `db/personas.py`, migration 0036.) `/persona <name>` as a text file's
+  caption, or as a reply to one, saves up to 12,000 characters under that
+  name, ten a chat, and puts it in force. A file because Telegram ends a
+  message at 4,096, and a `MessageHandler` of its own because a
+  `CommandHandler` reads no caption. Anyone allowlisted may add, switch to and
+  read one; only its saver or an owner replaces or deletes it. It is a
+  `Character`, a kind of `Custom`, under `CHARACTER_PREAMBLE` rather than
+  `CUSTOM_PREAMBLE`, which says a voice is only how the bot sounds. That
+  preamble says where any act stops (an AI when sincerely asked, plain with
+  someone in trouble, a parody never passed off as a real person), since
+  whoever wrote the file may not have: keep it there. Three things break when
+  one is treated like a written voice. Whole in a chime check it left room for
+  no messages, 0 of 12, and the check was billed anyway: the check gets its
+  name and `card`, 50 words from the chime check's chain (usage kind
+  `persona`), or its own opening when no model can write them. Charged to the
+  history budget it cost a chat a third of its window (`uncharged_tokens`).
+  And shown whole under `/persona` it does not fit a message: the card is
+  shown, and Full text sends the file. Whether to chime follows the card, the
+  owner's choice, as it does a written voice. `chat_preferences.persona` holds
+  `saved:<id>`, read with the chat's own ID, and the table is
+  `sqlite_autoincrement`, so an old button never names a later character. Kept
+  until deleted, like quotes: the purge and `/reset` leave it, and `/forgetme`
+  and `/optout` clear only whose it was. Logged as `persona=saved`, never its
+  name. Never commit one about a real person, in a test, an example or a doc.
 - **In a group, a reply is a few sentences unless someone asked for more.**
   The depth paragraph of `SYSTEM_PROMPT` makes that the default, the way a
   friend in a group chat answers, and keeps a long reply for someone who asked
@@ -1570,10 +1596,10 @@ If a change makes one of these tests fail, the change is wrong.
   (`commands.purge_history`) deletes by time across every chat. Anything the
   bot tells people about how long it keeps things (`/help`, `/forgetme`) reads
   the number through `commands.keep_days`, never a literal, so the setting and
-  the promise cannot drift. `usage`, `quotes`, `birthdays` and `archive` are the tables
+  the promise cannot drift. `usage`, `quotes`, `birthdays`, `saved_personas` and `archive` are the tables
   deliberately left alone: `usage` holds spend per chat and, since migration
-  0015, nobody's ID, and `quotes` (Phase 30) and `birthdays` (Phase 38) are
-  kept until deleted by the owner's choice. The purge does take `rsvps` and
+  0015, nobody's ID, and `quotes` (Phase 30), `birthdays` (Phase 38) and
+  `saved_personas` (Phase 52) are kept until deleted by the owner's choice. The purge does take `rsvps` and
   their answers (Phase 37), once past their deadline as well.
 - **The quote book is kept until deleted, and holds members' own words.**
   (Phase 30, PROJECT_PLAN.md 5.18, `handlers/quotes.py`, `chat/quotes.py`,

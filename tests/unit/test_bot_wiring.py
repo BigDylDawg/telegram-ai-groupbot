@@ -325,6 +325,30 @@ class TestUpdatesAreRouted:
         assert [sorted(handler.commands) for handler in claimed] == [[name]]
         assert self.claimed_by(app, update) == [name]
 
+    @pytest.mark.parametrize(
+        ("caption", "handler"),
+        [
+            ("/persona Captain Kite", "from_caption"),
+            ("/persona@gptbot Captain Kite", "from_caption"),
+            ("/PERSONA", "from_caption"),
+            # An ordinary question about a file, whatever it mentions.
+            ("/personal notes, what do you think", "respond"),
+            ("what does /persona do", "respond"),
+            (None, "respond"),
+        ],
+    )
+    def test_a_file_captioned_persona_reaches_the_command(
+        self, caption: str | None, handler: str
+    ) -> None:
+        """Phase 52. A CommandHandler reads no caption, so it has a handler of its own."""
+        app = bot.build(make_settings())
+        document = Document(file_id="f", file_unique_id="u", file_name="kite.md")
+        update = self.message(document=document, caption=caption)
+        assert self.claimed_by(app, update)[0] == handler
+        assert "from_caption" not in self.claimed_by(
+            app, self.edited(document=document, caption=caption)
+        )
+
     def test_an_rsvp_tap_reaches_its_handler(self) -> None:
         """Phase 37: the In, Maybe and Out buttons."""
         from telegram import CallbackQuery

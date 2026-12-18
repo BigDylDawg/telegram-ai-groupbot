@@ -57,6 +57,8 @@ NOTES: tuple[str, ...] = (
     "End of recent messages",
     "Voice written in this chat",
     "End of voice",
+    "Character written in this chat",
+    "End of character",
     # chat/chime.py
     "Who you are]",
     "Earlier]",

@@ -20,7 +20,17 @@ from telegram.ext import ContextTypes
 from gptbot.chat import memories as remembered
 from gptbot.core.identity import CHAT_OWNER_ROLES
 from gptbot.core.reply import reply
-from gptbot.db import archive, birthdays, chatter, memories, notes, quotes, rsvps, workspaces
+from gptbot.db import (
+    archive,
+    birthdays,
+    chatter,
+    memories,
+    notes,
+    personas,
+    quotes,
+    rsvps,
+    workspaces,
+)
 from gptbot.db.models import Memory
 from gptbot.db.session import Database
 from gptbot.handlers.chat import DB_KEY, albums_of
@@ -67,6 +77,7 @@ RSVPS_FORGOTTEN = (
 )
 BIRTHDAY_FORGOTTEN = " I also removed your birthday."
 FILES_FORGOTTEN = " I also dropped my way back to files you sent me or had me make."
+PERSONAS_UNSIGNED = " Personas you saved stay for the chat, but nothing says they were yours."
 ARCHIVE_FORGOTTEN = (
     " I also deleted {old:,} of your messages from the ones this group keeps for good. What you "
     "write from now on is kept again unless an owner opts you out."
@@ -193,6 +204,8 @@ async def forget_me(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         born = await birthdays.remove(db, message.chat_id, user_id)
         # And the sandboxes holding files of theirs (Phase 43).
         boxes = await workspaces.forget_person(db, message.chat_id, user_id)
+        # And whose the characters they saved are, not the characters (Phase 52).
+        unsigned = await personas.forget_person(db, message.chat_id, user_id)
         # And what the group keeps for good (Phase 51), now and from any export.
         old = await archive.forget_person(
             db, message.chat_id, user_id, now=dt.datetime.now(tz=dt.UTC)
@@ -208,10 +221,11 @@ async def forget_me(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         rsvp_answers_removed=answered,
         birthday_removed=born,
         workspace_files_removed=boxes,
+        personas_unsigned=unsigned,
         archive_removed=old,
     )
     days = keep_days(context.application.bot_data)
-    if not any((facts, messages, noted, quoted, answered, born, boxes, old)):
+    if not any((facts, messages, noted, quoted, answered, born, boxes, unsigned, old)):
         await reply(message, NOTHING_TO_FORGET.format(days=days))
         return
     said = FORGOTTEN.format(facts=facts, messages=messages, days=days)
@@ -225,6 +239,8 @@ async def forget_me(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         said += BIRTHDAY_FORGOTTEN
     if boxes:
         said += FILES_FORGOTTEN
+    if unsigned:
+        said += PERSONAS_UNSIGNED
     if old:
         said += ARCHIVE_FORGOTTEN.format(old=old)
     await reply(message, said)
