@@ -15,7 +15,7 @@ dependencies = [
     "sqlalchemy>=2.0",
     "aiosqlite>=0.20",
     "alembic>=1.13",
-    "pypdf>=6.16.2",
+    "pypdf>=7.4.1",
     "anthropic>=2.3",
     "pillow>=12",
 ]

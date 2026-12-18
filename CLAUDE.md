@@ -582,6 +582,14 @@ If a change makes one of these tests fail, the change is wrong.
   600 tokens a page on carbon and 1,600 on Opus, on a two page fixture. A
   searched turn sends the file twice (asking and answering). History keeps the
   text, never the file.
+- **No PDF is opened inside the bot** (2026-12-18, `core/pdf.py`,
+  `core/pdf_worker.py`). pypdf has a long run of advisories for files that loop
+  for ever or fill the memory, and it was called on the event loop with no limit
+  on either. Attached and linked alike, each file now goes to a process with 20
+  seconds, 512 MB and none of the bot's environment, killed when the turn ends
+  however it ends. Never a thread, which cannot be stopped. It stops reading at
+  the text that is kept: a 126 page booklet took 11 seconds whole and a quarter of
+  one for that. Call `pdf.read`, never pypdf, from anywhere else.
 - **An album is one message** (Phase 46, 2026-12-16, `core/albums.py`). Telegram
   sends a photo per update, the caption on one, and updates run one at a time,
   so the rest wait in PTB's `update_queue` behind the first. `Albums.gather`
@@ -1929,7 +1937,8 @@ If a change makes one of these tests fail, the change is wrong.
    estimate as approximate.
 3. **No process pool.** There is no matplotlib here. The one thing rendered,
    the marks on a photo (Phase 49), is a fraction of a second of Pillow and runs
-   in a thread.
+   in a thread. A PDF gets a process of its own, one per file and then gone
+   (`core/pdf.py`), for a different reason: it has to be possible to kill.
 
 ## Wiring changes need a routing test
 

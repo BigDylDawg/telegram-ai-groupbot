@@ -13,10 +13,10 @@ what stops it: the fetch tool opens only a URL it can see.
 from __future__ import annotations
 
 import base64
-import io
 import re
 from collections.abc import Mapping
 
+from gptbot.core import pdf
 from gptbot.llm.client import Message
 from gptbot.log import get_logger
 
@@ -103,18 +103,18 @@ def without(message: Message, long: Mapping[str, int]) -> Message:
     return {**message, "content": parts}
 
 
-def page_count(fetched: object) -> int | None:
+async def page_count(fetched: object) -> int | None:
     """How many pages a fetched PDF has; None for anything else, or one that will not open.
 
-    `fetched` is what a fetch result block holds. Blocking: for a thread.
+    `fetched` is what a fetch result block holds.
     """
     source = getattr(getattr(fetched, "content", None), "source", None)
     if getattr(source, "media_type", None) != "application/pdf":
         return None
     try:
-        from pypdf import PdfReader
-
-        return len(PdfReader(io.BytesIO(base64.b64decode(source.data))).pages)  # type: ignore[union-attr]
-    except Exception as exc:  # noqa: BLE001 - pypdf raises a wide variety
-        log.warning("linked_pdf_unreadable", error=type(exc).__name__)
+        found = await pdf.read(base64.b64decode(source.data), text_chars=0)  # type: ignore[union-attr]
+    except (ValueError, pdf.PdfError) as exc:
+        # The kind of failure only: the rest may quote the file.
+        log.warning("linked_pdf_unreadable", error=str(exc).split(":")[0])
         return None
+    return found.count

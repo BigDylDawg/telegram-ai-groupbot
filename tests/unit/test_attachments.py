@@ -140,59 +140,59 @@ def make_pdf(text: str) -> bytes:
 
 
 class TestExtractPdf:
-    def test_text_is_pulled_out(self) -> None:
-        result = extract_pdf(make_pdf("The secret word is FLAMINGO."))
+    async def test_text_is_pulled_out(self) -> None:
+        result = await extract_pdf(make_pdf("The secret word is FLAMINGO."))
         assert result.ok
         assert "FLAMINGO" in (result.text or "")
 
-    def test_corrupt_pdf_is_reported_not_raised(self) -> None:
-        result = extract_pdf(b"this is definitely not a pdf")
+    async def test_corrupt_pdf_is_reported_not_raised(self) -> None:
+        result = await extract_pdf(b"this is definitely not a pdf")
         assert not result.ok
         assert "could not read" in (result.error or "")
 
-    def test_a_pdf_within_the_caps_is_kept_whole_beside_its_text(self) -> None:
-        result = extract_pdf(make_pdf("The secret word is FLAMINGO."))
+    async def test_a_pdf_within_the_caps_is_kept_whole_beside_its_text(self) -> None:
+        result = await extract_pdf(make_pdf("The secret word is FLAMINGO."))
         assert result.pages == 1
         assert (result.document_data_url or "").startswith("data:application/pdf;base64,")
 
-    def test_a_scan_within_the_caps_is_a_document_with_no_text(self) -> None:
+    async def test_a_scan_within_the_caps_is_a_document_with_no_text(self) -> None:
         """Phase 25: a model that reads documents can see a scan, so it is not refused here."""
-        result = extract_pdf(blank_pdf(pages=2))
+        result = await extract_pdf(blank_pdf(pages=2))
         assert result.ok
         assert result.text is None
         assert result.pages == 2
         assert result.document_data_url is not None
 
-    def test_a_scan_past_the_page_cap_is_refused_saying_why(self) -> None:
+    async def test_a_scan_past_the_page_cap_is_refused_saying_why(self) -> None:
         """A scanned PDF has no text. Saying so beats letting the model invent one."""
-        result = extract_pdf(blank_pdf(pages=MAX_DOCUMENT_PAGES + 1))
+        result = await extract_pdf(blank_pdf(pages=MAX_DOCUMENT_PAGES + 1))
         assert not result.ok
         assert f"{MAX_DOCUMENT_PAGES + 1} pages it is over {MAX_DOCUMENT_PAGES} pages" in (
             result.error or ""
         )
 
-    def test_a_large_scan_is_refused_for_its_size_not_its_pages(
+    async def test_a_large_scan_is_refused_for_its_size_not_its_pages(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr("gptbot.core.attachments.MAX_DOCUMENT_BYTES", 10)
-        result = extract_pdf(blank_pdf(pages=2))
+        result = await extract_pdf(blank_pdf(pages=2))
         assert not result.ok
         assert "over 0 MB" in (result.error or "")
         assert f"over {MAX_DOCUMENT_PAGES} pages" not in (result.error or "")
 
-    def test_past_the_page_cap_a_pdf_with_text_goes_as_text_only(
+    async def test_past_the_page_cap_a_pdf_with_text_goes_as_text_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr("gptbot.core.attachments.MAX_DOCUMENT_PAGES", 0)
-        result = extract_pdf(make_pdf("The secret word is FLAMINGO."))
+        result = await extract_pdf(make_pdf("The secret word is FLAMINGO."))
         assert "FLAMINGO" in (result.text or "")
         assert result.document_data_url is None
 
-    def test_past_the_size_cap_a_pdf_goes_as_text_only(
+    async def test_past_the_size_cap_a_pdf_goes_as_text_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr("gptbot.core.attachments.MAX_DOCUMENT_BYTES", 10)
-        result = extract_pdf(make_pdf("The secret word is FLAMINGO."))
+        result = await extract_pdf(make_pdf("The secret word is FLAMINGO."))
         assert result.text is not None
         assert result.document_data_url is None
         assert result.not_whole == "over 0 MB"
@@ -210,7 +210,7 @@ def blank_pdf(*, pages: int) -> bytes:
     return buf.getvalue()
 
 
-def test_extract_dispatches_by_kind() -> None:
-    assert extract(Kind.TEXT, b"hi", "text/plain").text == "hi"
-    assert extract(Kind.IMAGE, b"x", "image/png").image_data_url is not None
-    assert not extract(Kind.UNSUPPORTED, b"x", "application/zip").ok
+async def test_extract_dispatches_by_kind() -> None:
+    assert (await extract(Kind.TEXT, b"hi", "text/plain")).text == "hi"
+    assert (await extract(Kind.IMAGE, b"x", "image/png")).image_data_url is not None
+    assert not (await extract(Kind.UNSUPPORTED, b"x", "application/zip")).ok

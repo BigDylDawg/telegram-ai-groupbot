@@ -23,10 +23,10 @@ Anything else is refused by name, rather than silently ignored.
 from __future__ import annotations
 
 import base64
-import io
 from dataclasses import dataclass
 from enum import Enum
 
+from gptbot.core import pdf
 from gptbot.log import get_logger
 
 log = get_logger(__name__)
@@ -222,8 +222,10 @@ def extract_text(data: bytes) -> Extracted:
     return Extracted(text=text)
 
 
-def extract_pdf(data: bytes) -> Extracted:
+async def extract_pdf(data: bytes) -> Extracted:
     """Pull text out of a PDF locally, and keep the file itself when it is within the caps.
+
+    Read in a process of its own (core/pdf.py), since a bad file can hang one.
 
     A PDF of scanned pages carries no text layer, so extraction returns
     nothing. Within the caps that is still a document a model may read; past
@@ -232,15 +234,13 @@ def extract_pdf(data: bytes) -> Extracted:
     read the document is the caller's question.
     """
     try:
-        from pypdf import PdfReader
+        found = await pdf.read(data, text_chars=MAX_TEXT_CHARS)
+    except pdf.PdfError as exc:
+        log.warning("pdf_extract_failed", error=str(exc), heavy=exc.heavy)
+        why = "it is too much for me to open" if exc.heavy else "it may be corrupt or encrypted"
+        return Extracted(error=f"I could not read that PDF, {why}")
 
-        reader = PdfReader(io.BytesIO(data))
-        pages = [page.extract_text() or "" for page in reader.pages]
-    except Exception as exc:  # noqa: BLE001 - pypdf raises a wide variety
-        log.warning("pdf_extract_failed", error=str(exc)[:200])
-        return Extracted(error="I could not read that PDF, it may be corrupt or encrypted")
-
-    count = len(pages)
+    count = found.count
     not_whole = None
     if count > MAX_DOCUMENT_PAGES:
         not_whole = f"over {MAX_DOCUMENT_PAGES} pages"
@@ -249,7 +249,7 @@ def extract_pdf(data: bytes) -> Extracted:
     document = None
     if not_whole is None:
         document = f"data:application/pdf;base64,{base64.b64encode(data).decode('ascii')}"
-    text = "\n\n".join(part for part in pages if part.strip())
+    text = found.text
     if not text.strip():
         if document is not None:
             return Extracted(document_data_url=document, pages=count)
@@ -279,11 +279,11 @@ def extract_image(data: bytes, mime_type: str | None) -> Extracted:
     return Extracted(image_data_url=f"data:{mime};base64,{encoded}")
 
 
-def extract(kind: Kind, data: bytes, mime_type: str | None) -> Extracted:
+async def extract(kind: Kind, data: bytes, mime_type: str | None) -> Extracted:
     if kind is Kind.IMAGE:
         return extract_image(data, mime_type)
     if kind is Kind.PDF:
-        return extract_pdf(data)
+        return await extract_pdf(data)
     if kind is Kind.TEXT:
         return extract_text(data)
     if kind is Kind.SANDBOX:

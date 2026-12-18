@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.18.2
+
+- A broken or far too heavy PDF cannot hold me up any more: I say I could not open it and carry on. Long PDFs open faster too.
+
 ## 2026.12.18.1
 
 - A saved persona that talks in short texts reads like a chat message now: a few lines close together, not a tall stack of one-liners with gaps between them.

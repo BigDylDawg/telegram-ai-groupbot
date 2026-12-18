@@ -686,7 +686,7 @@ class ClaudeClient:
         if fetched is None:
             self._not_measured(link, "nothing fetched")
             return cost
-        pages = await asyncio.to_thread(pdf_links.page_count, fetched)
+        pages = await pdf_links.page_count(fetched)
         self._remember_pages(link, pages)
         log.info("linked_pdf_measured", pages=pages, model=entry, cost_usd=cost)
         return cost

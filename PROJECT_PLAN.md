@@ -229,6 +229,7 @@ src/gptbot/
 
   core/
     attachments.py   images, PDFs and text files sent through Telegram
+    pdf.py           a PDF read in a process of its own (pdf_worker.py), with limits
     formatting.py    model output -> safe Telegram HTML, 4096 char chunking
     identity.py      who is speaking, and their role in a group
     markdown.py      source markdown -> Telegram's HTML subset
@@ -2895,6 +2896,22 @@ could not see page two.
 - A 51 page PDF goes as text with the page count said; the stored turn never
   holds base64.
 - `probe.py::check_pdf_native` reads the two page fixture on the primary.
+
+#### A process of its own (2026-12-18)
+
+26 published pypdf advisories, up to 6.21.4, for files that never finish or fill the
+memory, against a bot that read one on its event loop with no limit on either. pypdf
+went to 7.4.1, and `core/pdf.py` now gives each file a process with 20 seconds and
+512 MB, killed past either. Not a thread: one cannot be stopped. Not a pool: a file that
+breaks its worker should break nothing else.
+
+Measured on four public PDFs of 2 to 126 pages: reading stops at the 24,000 characters
+that are kept, the same text as reading it all, in a quarter of a second where the
+longest took 11 on 6.16.2 and 6 on 7.4.1. At most 98 MB of address space. The text from
+7.4.1 differs a little from 6.16.2's, for the better: fewer words split or run together.
+
+A linked PDF that runs out is left uncounted, as an unreadable one always was, so Claude
+may still open it.
 
 ### 5.17 Phase 26: recall with receipts
 

@@ -435,7 +435,7 @@ async def _read_attachment(message: Message, attachment: Attachment) -> Extracte
         filename=attachment.filename,
         bytes=len(data),
     )
-    return extract(attachment.kind, data, attachment.mime_type)
+    return await extract(attachment.kind, data, attachment.mime_type)
 
 
 # The photos of one album sent together, before base64 adds a third.
