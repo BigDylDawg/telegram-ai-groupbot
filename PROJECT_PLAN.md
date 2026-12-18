@@ -4075,6 +4075,20 @@ spoke on the 3 of 8 invented lulls that touched the character's subjects, named 
 asked a question, and on 1 of 8 with no character; it stayed out of sad news and small
 talk both ways.
 
+**Lines, not messages** (2026-12-18). A character written from how someone texts
+counts in messages, and the bot has one to a reply, so the first one in use wrote a
+run of them inside it: ten replies of 7 to 15 one-sentence paragraphs, where a
+character written in sentences had 3 to 7 paragraphs of three or four. The preamble now
+says a run of short messages is lines of one, with no blank line between, seldom more
+than three or four, and that a real question gets longer lines rather than more.
+Replayed on Opus 5.5 with the stacked replies still in the history: banter 3 lines, 2 of
+2, and a technical question 4 or 5, 3 of 3. Worded as "can take more", the technical
+one was still 10 and 15. Known cost: a character written in sentences kept them but lost
+the blank lines between its paragraphs, 3 of 3, though the preamble allows them there.
+The replays had no tools, facts or kept messages. Really sending several messages was
+turned down: slow mode holds each one back, and a reply is stored, retried and tagged
+as one.
+
 Known limit: nothing is kept between messages but the conversation, so a
 character cannot hold a secret, such as a hand of cards, from one reply to the next.
 

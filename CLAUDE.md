@@ -966,7 +966,10 @@ If a change makes one of these tests fail, the change is wrong.
   `CUSTOM_PREAMBLE`, which says a voice is only how the bot sounds. That
   preamble says where any act stops (an AI when sincerely asked, plain with
   someone in trouble, a parody never passed off as a real person), since
-  whoever wrote the file may not have: keep it there. Three things break when
+  whoever wrote the file may not have: keep it there. It also says a run of
+  short messages is lines of one reply, no blank line between (2026-12-18):
+  without it a file that counts in messages came out as 7 to 15 one-line
+  paragraphs, and a real question needs its lines longer, not more of them. Three things break when
   one is treated like a written voice. Whole in a chime check it left room for
   no messages, 0 of 12, and the check was billed anyway: the check gets its
   name and `card`, 50 words from the chime check's chain (usage kind

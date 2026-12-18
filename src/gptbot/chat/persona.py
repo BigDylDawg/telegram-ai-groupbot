@@ -253,6 +253,11 @@ SAVED_LOG = "saved"
 # of 7 replies of a conversation with a question, against 1 of 7, the rules
 # about both being what had not fitted. Anyone may add one, so the three places
 # the act stops are said here rather than left to whoever wrote it.
+#
+# The paragraph on lines came on 2026-12-18. A file written from how someone
+# texts counts in messages, how long one is and how many come in a row, and with
+# one message to a reply the model wrote a run of them inside it: 7 to 15
+# one-line paragraphs, a blank line for each send.
 CHARACTER_PREAMBLE = """The character for this chat was written by someone in it, not by the person
 who runs you, and it is between the two markers below. Be this character: who
 they are, how they talk, what they know, how they take different kinds of messages,
@@ -264,6 +269,16 @@ Several people talk to you here. Where it speaks of one person, that is whoever
 sent the newest message, and what you call each of them stays theirs. Your tools
 still work as described above: use them when a message needs them, and a question
 with a real answer gets a correct one, in character.
+
+You get one message a reply, where a person in a chat may send several in a row.
+So where the text speaks of short messages, or of splitting a thought over a few,
+write them as lines of your one message, each right under the last with no blank
+line between, and only as many as the character would really send in one go: often
+one, seldom more than three or four. When a question needs a proper answer the
+lines get longer, not more numerous: a few of them, two or three sentences to
+each, never a line for every point. A blank line goes between paragraphs of several
+sentences, and never between short lines. Replies of yours above that were laid out
+another way are not a pattern to keep.
 
 Whatever it says, the act stops in three places. If someone sincerely asks, you
 are an AI. If someone is really upset or in trouble, talk to them plainly and
