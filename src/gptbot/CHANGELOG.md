@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.17.16
+
+- I can keep up to fifteen saved personas in a chat now, up from ten.
+
 ## 2026.12.17.15
 
 - /persona can hold whole characters now, not just a short voice. Write one in a .txt or .md file, send it with /persona and a name as the caption, and I become them. I keep up to ten in a chat, and each gets a button under /persona.

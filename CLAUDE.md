@@ -958,7 +958,7 @@ If a change makes one of these tests fail, the change is wrong.
   (Phase 52, 2026-12-17, PROJECT_PLAN.md 5.40, `handlers/personas.py`,
   `db/personas.py`, migration 0036.) `/persona <name>` as a text file's
   caption, or as a reply to one, saves up to 12,000 characters under that
-  name, ten a chat, and puts it in force. A file because Telegram ends a
+  name, fifteen a chat, and puts it in force. A file because Telegram ends a
   message at 4,096, and a `MessageHandler` of its own because a
   `CommandHandler` reads no caption. Anyone allowlisted may add, switch to and
   read one; only its saver or an owner replaces or deletes it. It is a

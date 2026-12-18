@@ -4049,7 +4049,8 @@ several to a chat.
 
 - **Adding one.** A `.txt` or `.md` file with `/persona <name>` as its caption, or
   that in a reply to a file. Without a name it takes the file's. Up to 12,000
-  characters, ten to a chat. Open to anyone allowlisted, the owner's choice.
+  characters, fifteen to a chat (ten until 2026.12.17.16). Open to anyone
+  allowlisted, the owner's choice.
 - **Using one.** A button and a name under `/persona`, beside the presets. Typing
   part of the name is enough. Under the one in force: Full text, and Delete for
   its saver or an owner.

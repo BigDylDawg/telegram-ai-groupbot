@@ -241,7 +241,7 @@ def custom_refusal(text: str) -> str | None:
 MAX_CHARACTER_CHARS = 12_000
 MAX_NAME_CHARS = 40
 # Each is a button under /persona, and a chat's list is one message.
-MAX_SAVED = 10
+MAX_SAVED = 15
 # What chat_preferences.persona holds for one: this, then its row ID.
 SAVED_PREFIX = "saved:"
 # What a character is called in the log: its name is a member's words.
