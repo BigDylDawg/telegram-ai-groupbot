@@ -2,7 +2,8 @@
 
 Bug reports, fixes and small features are welcome. For anything large, open an
 issue first: this is a personal bot that is shared, and some things are left out
-on purpose. `CLAUDE.md` says why most things are the way they are, and
+on purpose. `CLAUDE.md` and the files in `.claude/rules/` say why most things are the
+way they are, and
 `IDEAS.md` lists what was considered and dropped.
 
 ## Making a change

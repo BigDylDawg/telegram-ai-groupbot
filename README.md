@@ -365,7 +365,7 @@ features a few cents a day at most when switched on.
 **With Claude at the head**, replies are paid from the Claude credit, not your
 OpenRouter balance. The monthly budget then counts OpenRouter only (pictures,
 and turns that fell over to OpenRouter), and `/stats` shows the credit used this
-cycle beside it. Claude Opus 5.5 bills $4 per million input tokens, $20 output
+cycle beside it. Claude Opus 5.6 bills $4 per million input tokens, $20 output
 and $0.20 for cached input. The conversation stays cached for an hour
 between replies (`LLM_CLAUDE_CACHE_TTL`), which costs more to write than the
 default five minutes but keeps a group's replies warm across the gaps between
@@ -475,11 +475,13 @@ replied     served_by=google/gemini-3.7-flash chars=669 prompt_tokens=16007
 ### Claude at the head
 
 Write a chain entry as `anthropic:<model id>`, for example
-`LLM_PRIMARY_MODEL=anthropic:claude-opus-5-5`, set `ANTHROPIC_API_KEY`, and that
+`LLM_PRIMARY_MODEL=anthropic:claude-opus-5-6`, set `ANTHROPIC_API_KEY`, and that
 entry is called through the Claude API instead of OpenRouter. The colon matters:
 OpenRouter's own `anthropic/...` models, with a slash, stay OpenRouter models.
 A typical chain is Claude first, then the paid OpenRouter model, then the free
-ones, so a turn still makes at most one cash-paid attempt.
+ones, so a turn still makes at most one cash-paid attempt. Opus 5.6 needs an
+organization that lets Anthropic keep requests for 30 days, the usual setting:
+under zero data retention it is refused, and Opus 5.5 is the one to name.
 
 A Claude entry is always tried on its own, at `LLM_CLAUDE_EFFORT`, and retried
 on a rate limit like any primary. Three failures hand the turn on at once
@@ -566,7 +568,7 @@ text-only pin is skipped for that turn and logged as `pin_dropped_for_image`.
 or colon, like "gemini, settle this" or "gemma: quick one", and that model
 answers this one message, over any pin, which stays as it was. The names come
 from the configured models and a pinned one (with the chain `.env.example`
-ships: gemini, flash or gemma; an `anthropic:claude-opus-5-5` entry answers to
+ships: gemini, flash or gemma; an `anthropic:claude-opus-5-6` entry answers to
 opus or claude); a word that is not one is just text, and a name two models
 share names neither. Anyone allowed can do it, Claude included. Past the
 monthly budget a paid model cannot be asked for this way. Only messages
@@ -1240,7 +1242,8 @@ and what happens to it. Report a security problem privately, as
 [SECURITY.md](SECURITY.md) describes.
 
 Code style: Python 3.14, full type hints under `mypy --strict`, `ruff`, async
-throughout. `CLAUDE.md` holds the full conventions.
+throughout. `CLAUDE.md` holds the conventions, and `.claude/rules/` the rules for each
+feature.
 
 ## What the probe established
 
@@ -1304,9 +1307,9 @@ from turn to turn.
 - `PROJECT_PLAN.md`: the design, the phase-by-phase build, and the reasoning
   behind each feature (section 5 onward covers everything after the core bot).
 - `IDEAS.md`: what else was considered, and why it was or was not built.
-- `CLAUDE.md`: the conventions and rules for changing the code, including the
-  measured findings in full. Written for AI coding assistants, and just as
-  useful to a person.
+- `CLAUDE.md`: the conventions and rules for changing the code, with an index of
+  `.claude/rules/`, which holds the rules and measured findings for each feature.
+  Written for AI coding assistants, and just as useful to a person.
 - `.env.example`: every setting, with the measurement behind its default.
 
 The model chain is the feature, not any particular model. Free listings get

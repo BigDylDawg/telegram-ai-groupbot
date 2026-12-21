@@ -27,8 +27,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = Path(os.environ.get("PUBLIC_DIR", ROOT.parent / "telegram-ai-groupbot"))
-# Tracked here and never published: it points at commits only this repo has.
-LEFT_OUT = (".claude/",)
+# Tracked here and never published: the review set points at commits only this
+# repo has. The rules are part of CLAUDE.md, so they are the one folder that goes.
+LEFT_OUT = ".claude/"
+SHARED = ".claude/rules/"
 # Display names that are also ordinary words, one a line. Gitignored.
 ALLOWED = ROOT / ".publish-allow"
 # The public commit this repo last matched. Gitignored.
@@ -163,6 +165,11 @@ def check(files: dict[str, bytes], message: str) -> None:
     )
 
 
+def goes_out(name: str) -> bool:
+    """Whether a file or folder is published. A folder's name has no slash."""
+    return f"{name}/".startswith(SHARED) or not f"{name}/".startswith(LEFT_OUT)
+
+
 def files_at_head() -> dict[str, bytes]:
     raw = subprocess.run(
         ["git", "archive", "HEAD"], cwd=ROOT, capture_output=True, check=True
@@ -171,8 +178,7 @@ def files_at_head() -> dict[str, bytes]:
         return {
             member.name: source.read()
             for member in tar
-            if not member.name.startswith(LEFT_OUT)
-            and (source := tar.extractfile(member)) is not None
+            if goes_out(member.name) and (source := tar.extractfile(member)) is not None
         }
 
 
@@ -207,7 +213,7 @@ def publish(*, dry: bool, message: str | None) -> None:
         saved = Path(folder) / "tree.tar"
         git("archive", "--output", str(saved), "HEAD")
         with tarfile.open(saved) as tar:
-            keep = [m for m in tar if not m.name.startswith(LEFT_OUT) and m.name != ".claude"]
+            keep = [m for m in tar if goes_out(m.name)]
             tar.extractall(PUBLIC, members=keep, filter="data")
     git("add", "--all", at=PUBLIC)
     changed = git("diff", "--cached", "--stat", at=PUBLIC)

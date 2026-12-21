@@ -1,6 +1,6 @@
-"""The Models API's listing, as it stood on 2026-12-15, for tests that need one.
+"""The Models API's listing, as it stood on 2026-12-21, for tests that need one.
 
-Four of the fourteen models the live key listed, the ones that differ from
+Some of the sixteen models the live key listed: the ones that differ from
 each other in what a request may carry, plus whichever a test adds.
 """
 
@@ -67,6 +67,11 @@ LISTING = [
     listed("claude-fable-5-2", "Claude Fable 5.2", fallbacks=("claude-opus-4-8",)),
     listed("claude-haiku-5-5", "Claude Haiku 5.5"),
     listed("claude-sonnet-5-5", "Claude Sonnet 5.5", fallbacks=("claude-sonnet-5",)),
+    listed(
+        "claude-opus-5-6",
+        "Claude Opus 5.6",
+        fallbacks=("claude-opus-4-8", "claude-opus-5", "claude-opus-5-5"),
+    ),
     listed("claude-opus-5-5", "Claude Opus 5.5", fallbacks=("claude-opus-5",)),
     listed("claude-opus-5", "Claude Opus 5", fallbacks=("claude-opus-4-8",)),
     listed("claude-sonnet-4-6", "Claude Sonnet 4.6", efforts=("low", "medium", "high", "max")),

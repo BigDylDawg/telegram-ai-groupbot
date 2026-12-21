@@ -1963,7 +1963,7 @@ class Probe:
 CLAUDE_PREFIX = "anthropic:"
 # What Phase 17 plans. The chain's own anthropic: entries, and an anthropic:
 # CHIME_CHECK_MODEL, win over these once .env names them.
-CLAUDE_HEAD = "claude-opus-5-5"
+CLAUDE_HEAD = "claude-opus-5-6"
 CLAUDE_CHECK = "claude-haiku-5-5"
 # The plan's starting value for LLM_CLAUDE_MAX_TOKENS, which check_effort
 # measures against, and the check's own budget.
@@ -1971,12 +1971,13 @@ CLAUDE_MAX_TOKENS = 8000
 CHECK_MAX_TOKENS = 1000
 FALLBACKS_BETA = "server-side-fallback-2026-07-01"
 
-# Dollars per million tokens from Anthropic's price list on 2026-10-26: input,
+# Dollars per million tokens from Anthropic's price list on 2026-12-21: input,
 # 5-minute cache write, 1-hour cache write, cache read, output (thinking bills
 # as output). The Messages API returns tokens rather than a cost, so this
 # table is the only way to price a call. Compare the run's total with the
 # Console's Cost page.
 CLAUDE_PRICES: dict[str, tuple[float, float, float, float, float]] = {
+    "claude-opus-5-6": (4.0, 5.0, 8.0, 0.20, 20.0),
     "claude-opus-5-5": (4.0, 5.0, 8.0, 0.20, 20.0),
     "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),
     "claude-fable-5-2": (8.0, 10.0, 16.0, 0.20, 40.0),
@@ -1989,6 +1990,7 @@ CLAUDE_PRICES: dict[str, tuple[float, float, float, float, float]] = {
     # input, reads 0.1x (Sonnet 5.5's 0.05x).
     "claude-opus-5": (5.0, 6.25, 10.0, 0.50, 25.0),
     "claude-opus-4-8": (5.0, 6.25, 10.0, 0.50, 25.0),
+    "claude-sonnet-5-6": (2.0, 2.5, 4.0, 0.10, 10.0),
     "claude-sonnet-5-5": (2.0, 2.5, 4.0, 0.10, 10.0),
     "claude-sonnet-5": (2.0, 2.5, 4.0, 0.20, 10.0),
     "claude-opus-4-7": (5.0, 6.25, 10.0, 0.50, 25.0),

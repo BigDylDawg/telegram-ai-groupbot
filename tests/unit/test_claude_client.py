@@ -38,6 +38,7 @@ from gptbot.llm.errors import (
     EmptyCompletion,
     LLMBadRequest,
     LLMCreditExhausted,
+    LLMCutOff,
     LLMError,
     LLMRateLimited,
     LLMRefused,
@@ -536,7 +537,14 @@ class TestComplete:
         assert "claude_unpriced" in capsys.readouterr().out
 
     @pytest.mark.parametrize(
-        "model", ["claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-sonnet-5"]
+        "model",
+        [
+            "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-opus-4-8",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5",
+        ],
     )
     def test_every_fallback_target_is_priced(self, model: str) -> None:
         """The models a refusal fallback has answered from, or can."""
@@ -733,6 +741,29 @@ class TestComplete:
             "effort": "low",
             "format": {"type": "json_schema", "schema": schema},
         }
+
+    async def test_an_answer_that_never_matched_its_schema_is_a_billed_failure(self) -> None:
+        """What arrived can be half an object, which must not be read as the answer."""
+        server = Server(
+            message(
+                [text('{"speak": tr')],
+                model="claude-opus-5-6",
+                stop_reason="schema_enforcement_failed",
+            )
+        )
+
+        with pytest.raises(LLMCutOff) as caught:
+            await client_for(server).complete(
+                "anthropic:claude-opus-5-6",
+                MESSAGES,
+                max_tokens=1000,
+                effort="low",
+                output_schema={"type": "object"},
+            )
+
+        assert caught.value.chars == len('{"speak": tr')
+        assert caught.value.billed is not None
+        assert caught.value.billed.model == "anthropic:claude-opus-5-6"
 
     async def test_link_reading_never_rides_beside_structured_output(self) -> None:
         """Fetch citations and an output format together are a 400."""

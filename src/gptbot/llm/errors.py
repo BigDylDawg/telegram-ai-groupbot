@@ -117,6 +117,8 @@ class LLMCutOff(LLMError):
     that it was "error" is inferred. Once text is on screen this is final and
     the handler marks the reply cut short; before that the chain treats it as
     any failed attempt. `chars` is how much text arrived, for the log.
+
+    A Claude answer that never matched the schema it was held to is one too.
     """
 
     def __init__(self, message: str, *, chars: int = 0, tried: list[str] | None = None) -> None:

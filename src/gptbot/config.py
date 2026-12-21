@@ -104,7 +104,7 @@ class Settings(BaseSettings):
     # with no such entry, the bot runs exactly as before. Set with one, a
     # missing key fails startup (see _claude_needs_a_key) rather than every turn.
     anthropic_api_key: SecretStr | None = None
-    # Effort for Claude entries, always sent: on Opus 5.5 it is the only
+    # Effort for Claude entries, always sent: on Opus 5.5 and 5.6 it is the only
     # thinking control there is. Phase 0 measured chat turns spending 31 to 91
     # thinking tokens at every level, so it moves cost and length very little.
     # LLM_REASONING_EFFORT keeps governing OpenRouter entries.

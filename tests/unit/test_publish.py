@@ -46,6 +46,24 @@ class TestWhatItLooksFor:
         assert known == {"Tamsin": "a name", "t4mmy": "a handle", "55512345": "an ID"}
 
 
+class TestWhatGoesOut:
+    @pytest.mark.parametrize(
+        ("name", "goes"),
+        [
+            ("CLAUDE.md", True),
+            (".claude/rules", True),
+            (".claude/rules/reminders.md", True),
+            (".claude", False),
+            (".claude/code-review/eval/cases.yaml", False),
+            (".claude/settings.json", False),
+        ],
+    )
+    def test_the_rules_and_nothing_else_of_that_folder(
+        self, publish: ModuleType, name: str, goes: bool
+    ) -> None:
+        assert publish.goes_out(name) is goes
+
+
 class TestTheCheck:
     @pytest.mark.parametrize(
         ("text", "found"),

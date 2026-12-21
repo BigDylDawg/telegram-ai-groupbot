@@ -83,6 +83,7 @@ from gptbot.llm.errors import (
     EmptyCompletion,
     LLMBadRequest,
     LLMCreditExhausted,
+    LLMCutOff,
     LLMError,
     LLMFileTooBig,
     LLMRateLimited,
@@ -111,7 +112,7 @@ BILLED_REFUSALS = frozenset({"bio", "frontier_llm", "reasoning_extraction"})
 # tool list, which leads the cached prefix, as it was. The answer after one of
 # the bot's own functions is sent that way (ModelChain, _ToolOutcome.kept).
 WITHDRAW_BETA = "inline-tools-2026-09-15"
-# The models that take it, by a free token count on 2026-12-16: Sonnet 5, Opus
+# The models that take it, by a free token count on 2026-12-21: Sonnet 5, Opus
 # 4.7 and older answer 400, and the Models API does not say which is which. A
 # model missing here is sent that answer with no tools, as all were before.
 WITHDRAWING_MODELS = frozenset(
@@ -119,9 +120,11 @@ WITHDRAWING_MODELS = frozenset(
         "claude-fable-5-2",
         "claude-fable-5-1",
         "claude-fable-5",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
         "claude-opus-4-8",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
     }
@@ -278,9 +281,10 @@ CacheTTL = Literal["5m", "1h"]
 # Console's Cost page on 2026-10-26 ($0.2756 by this table, $0.28 billed).
 # Check it again after any model or price change. A model missing here is
 # priced as unknown, never as free, and is never offered to a chat. Every
-# model the key listed on 2026-12-15 is here, by the ID the API returns.
+# model the key listed on 2026-12-21 is here, by the ID the API returns.
 # scripts/probe.py keeps its own copy; a test holds the two equal.
 CLAUDE_PRICES: dict[str, tuple[float, float, float, float, float]] = {
+    "claude-opus-5-6": (4.0, 5.0, 8.0, 0.20, 20.0),
     "claude-opus-5-5": (4.0, 5.0, 8.0, 0.20, 20.0),
     "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),
     "claude-fable-5-2": (8.0, 10.0, 16.0, 0.20, 40.0),
@@ -293,6 +297,7 @@ CLAUDE_PRICES: dict[str, tuple[float, float, float, float, float]] = {
     # input, reads 0.1x (Sonnet 5.5's 0.05x).
     "claude-opus-5": (5.0, 6.25, 10.0, 0.50, 25.0),
     "claude-opus-4-8": (5.0, 6.25, 10.0, 0.50, 25.0),
+    "claude-sonnet-5-6": (2.0, 2.5, 4.0, 0.10, 10.0),
     "claude-sonnet-5-5": (2.0, 2.5, 4.0, 0.10, 10.0),
     "claude-sonnet-5": (2.0, 2.5, 4.0, 0.20, 10.0),
     "claude-opus-4-7": (5.0, 6.25, 10.0, 0.50, 25.0),
@@ -318,6 +323,9 @@ FINISH_REASONS = {
     "refusal": "refusal",
     "pause_turn": "pause_turn",
 }
+# How the 5.6 models end an answer that never came to match the output_schema it
+# was held to, with a 200. What did arrive is a fragment, never to be parsed.
+SCHEMA_FAILED = "schema_enforcement_failed"
 
 _VARIATION_SELECTORS = "".join(chr(point) for point in range(0xFE00, 0xFE10))
 _DATA_URL = re.compile(r"data:(?P<media>[\w.+-]+/[\w.+-]+);base64,(?P<data>.+)", re.DOTALL)
@@ -991,6 +999,10 @@ class ClaudeClient:
         files = self._to_send(parts)
         if last.stop_reason == "refusal":
             raise _billed(_refusal(last), last, parts, measuring)
+        if last.stop_reason == SCHEMA_FAILED:
+            # Only here, as stream() is never given a schema.
+            cut = LLMCutOff("the answer never matched its schema", chars=len(text))
+            raise _billed(cut, last, parts, measuring)
         if not text and not calls and not files:
             # A file with no words is an answer: retried, the code would run
             # again, and no model past this one can make the file at all.

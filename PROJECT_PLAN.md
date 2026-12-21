@@ -8,6 +8,9 @@ Conventions: Python 3.14 (3.12
 until 2026-12-01), async throughout, Docker for all tooling, `mypy --strict`,
 `ruff` at line length 100, no em dashes in code, docs, or bot output.
 
+Where this file cites `CLAUDE.md` for one feature's rule or measurement, that text
+is now in `.claude/rules/`, indexed from `CLAUDE.md` (2026-12-21).
+
 ---
 
 ## 1. Empirical findings

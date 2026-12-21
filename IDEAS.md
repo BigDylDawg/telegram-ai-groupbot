@@ -848,7 +848,7 @@ rests on. **Repriced by 2026-09-23 to $0.15/$0.50**, double: still five times
 cheaper on input, so the saving below roughly halves rather than disappears.
 `qwen/qwen3.7-flash` is cheaper still at $0.030/$0.130, and by 2026-09-23 lists
 `reasoning_effort`, which it did not at the sweep. Against the $27.66/mo
-CLAUDE.md projects for the primary serving every turn, this was roughly $2/mo
+projected then for the primary serving every turn, this was roughly $2/mo
 at the sweep's prices, so about $4/mo now.
 
 Two caveats. Reply quality is a judgement, not a number, and none of this
