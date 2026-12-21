@@ -17,8 +17,9 @@ fetch in `search-and-links.md`, code execution in `files.md`.
   hourly from the free Models API: effort lowered to the nearest level taken or
   left out, `thinking: adaptive` wherever it is taken (Opus 4.6 to 4.8 and Sonnet
   4.6 do not think without it), `fallbacks` only where the model has some, and
-  for Haiku 4.5 the older web tools and no code execution. Before a read lands,
-  a request is what it always was.
+  for Haiku 4.5 the older web tools and no code execution. Before the first read lands,
+  every model is sent the effort asked for, `fallbacks` and the newer tools, and no
+  `thinking`.
 - Effort is `LLM_CLAUDE_EFFORT`, always sent: Opus 5.5 and 5.6 reject disabled
   thinking, so effort is its only control. Default medium.
 - Thinking blocks go back only in `_resumed`, which appends. Opus 5.6 answers 400 to

@@ -49,10 +49,10 @@ paths:
 
 ## Set by the model (`set_reminder(request)`, `llm/reminder.py`)
 
-- Offered last of the functions on tool-capable attempts whenever the catalogue is
-  loaded, past the budget too. The setter (`setter_for`) runs `/remind`'s own core and
-  posts the usual confirmation before the answer. A stored reminder whose confirmation
-  cannot be posted is deleted.
+- Offered after every function but `mark_photo`, on tool-capable attempts whenever the
+  catalogue is loaded, past the budget too. The setter (`setter_for`) runs `/remind`'s own
+  core and posts the usual confirmation before the answer. A stored reminder whose
+  confirmation cannot be posted is deleted.
 - The answer is lean, with a note saying it was set or why not. The why is a
   code-written phrase (`chat/reminders.refusal_kind`, `llm/reminder.REASONS`), never
   `/remind`'s sentence, which names commands and can quote the reading model.

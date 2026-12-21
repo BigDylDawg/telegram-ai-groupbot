@@ -35,8 +35,9 @@ paths:
 
 ## Posts nobody asked for in the moment
 
-The credit heads-up, an `/rsvp`'s count, a birthday greeting and an `/announce`. Anything
-else posted unasked needs the owner's sign-off the same way.
+The credit heads-up, an `/rsvp`'s count, a birthday greeting and an `/announce`, and, where
+switched on, `/chime` with its follow-ups (`group-watching.md`) and the owner's weekly
+summary (below). Anything else posted unasked needs the owner's sign-off the same way.
 
 - **/announce** (PROJECT_PLAN.md 5.26): the bot's owner only, in a direct chat. It previews
   the newest numbered release with Post and Cancel; Post sends it to every group on

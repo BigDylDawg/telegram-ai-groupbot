@@ -25,8 +25,7 @@ Claude's price table is in `claude-api.md`, 402s and billed failures in
   credit, which `/stats` reports apart and which still answers past the wall.
 - Judge cost by `/stats` and live `usage.cost`, never the chain or a figure in a
   document: one recorded price was half the real one, and every estimate built on
-  it was wrong by two. `gemini-3.8-flash` bills $0.75/$3.75 per MTok, cache read
-  $0.075.
+  it was wrong by two.
 
 ## Models come and go
 

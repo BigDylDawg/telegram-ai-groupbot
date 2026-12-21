@@ -164,9 +164,10 @@ them by number.
   `ResourceWarning`, so close it.
 - `ruff` for lint and format. Line length 100.
 - Async throughout. No blocking I/O in a handler.
-- Every external call: explicit timeout, bounded retries on 429 and 5xx only, and a
-  typed exception on failure. Never a bare `except`. A client library's own retries
-  are turned off, so the chain stays the one place that decides.
+- Every external call: explicit timeout, bounded retries, and a typed exception on
+  failure. Never a bare `except`. A model call that errors is retried on a 429 only
+  (finding 4), a Telegram call on flood control or a network fault. A client library's
+  own retries are turned off, so the chain stays the one place that decides.
 - SQLAlchemy 2.x style (`select()`, `Mapped[]`). Every schema change gets an Alembic
   migration: chat history is user data and must survive an upgrade. A batch
   migration on `messages` drops the recall triggers: recreate all three in it.
@@ -199,18 +200,19 @@ them by number.
   `filters.UpdateType.MESSAGE`, chat handlers exclude `filters.UpdateType.EDITED`,
   and edits go to `chat.on_edited`, which logs `message_edit_ignored`.
   `test_an_edited_command_is_never_run_again` walks every registered command.
-- **Store only messages addressed to the bot.** Three exceptions: a group on
-  `ARCHIVE_CHAT_IDS`, a line saved with `/quote`, and `chatter` in a group with
-  `/monitor` on, for 24 hours. For anything done to a whole group check the chat
-  against `ALLOWED_CHAT_IDS`: the guard also passes an allowlisted user in a group
-  nobody allowlisted.
+- **Store only messages addressed to the bot.** Four exceptions: a group on
+  `ARCHIVE_CHAT_IDS`, a line saved with `/quote`, `chatter` in a group with `/monitor`
+  on, for 24 hours, and the one message a chime answers, which moves from `chatter` into
+  history. For anything done to a whole group check the chat against `ALLOWED_CHAT_IDS`:
+  the guard also passes an allowlisted user in a group nobody allowlisted.
 - **Deleting conversation reaches everywhere it is.** Conversation goes after
   `HISTORY_KEEP_DAYS`; what people are told reads `commands.keep_days`. Anything that
   deletes or rewrites `messages` calls `db/recall.py::scrub`, and anything that clears
   a chat calls `ClaudeClient.forget_chat`.
 - **Nothing is inferred about people:** a fact is kept only when someone asks.
 - **Nothing is posted unasked** beyond the credit heads-up, an `/rsvp`'s count, a
-  birthday greeting and an `/announce`. Anything more needs the owner's sign-off.
+  birthday greeting, an `/announce`, and what was switched on: `/chime` with its
+  follow-ups, and the owner's weekly summary. Anything more needs the owner's sign-off.
 - **The system prompt is byte-stable across turns.** Whatever changes (the date, who is
   speaking, chatter, recall, notes) rides the current user turn, and offered functions
   keep their bytes and order. A shifting prefix throws the cache away.
@@ -276,9 +278,8 @@ encoded the bug. Assert that a representative update is routed, using
 
 ## Working process
 
-- Build in the phase order in `PROJECT_PLAN.md`. Finish a phase's acceptance criteria
-  before starting the next. Phase 0 is the live probe: report its results before
-  building on any finding here.
+- Finish a phase's acceptance criteria, in its section of `PROJECT_PLAN.md`, before starting
+  the next one.
 - Commit at each logical unit with a conventional-commit message. Do not batch a whole
   phase into one commit.
 - When a plan assumption turns out to be wrong (a model withdrawn, a limit changed, an
