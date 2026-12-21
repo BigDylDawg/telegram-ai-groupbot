@@ -3781,6 +3781,10 @@ Routes tried, on Opus 5.5:
 - Replying "make the surfboard green" to a drawing changed the board alone, in
   15 to 20 seconds, on Opus and Fable, through the follow-up sandbox (5.29).
 
+- **Room raised from 20,000 to 32,000 tokens, 2026-12-21.** The first drawing on
+  Opus 5.6 stopped at the old limit without running any code, $0.41 for nothing.
+  Four invented scenes on 5.6 then took 13,000 to 24,500, all drawn.
+
 Chromium is in the sandbox but not in its documented library list, so
 `probe.py::check_drawing_browser` is what would notice it going.
 

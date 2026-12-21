@@ -300,7 +300,7 @@ them removed the bot runs on a single free model and reads no images.
 | **Pictures** | | |
 | `LLM_IMAGE_MODEL` | empty | The model that draws, e.g. `google/gemini-nano-banana-2.1`. Empty means no pictures |
 | `LLM_IMAGE_DAILY_CAP` | `10` | Pictures each chat may have per UTC day |
-| `LLM_DRAWING_MODEL` | empty | The Claude model that draws with code when the image model cannot be paid for, e.g. `anthropic:claude-opus-5-5`. Empty turns it off |
+| `LLM_DRAWING_MODEL` | empty | The Claude model that draws with code when the image model cannot be paid for, e.g. `anthropic:claude-opus-5-6`. Empty turns it off |
 | `LLM_DRAWING_DAILY_CAP` | `5` | Pictures Claude may draw for each chat per UTC day |
 | **Limits** | | |
 | `RATE_LIMIT_BURST`, `RATE_LIMIT_PER_MINUTE` | `5`, `12` | Messages per person back to back, then per minute |
@@ -689,12 +689,12 @@ none at all; asked anyway, the model explains why. A picture is never stored:
 the conversation keeps only the description it was drawn from.
 
 With `LLM_DRAWING_MODEL` set to a Claude model, such as
-`anthropic:claude-opus-5-5`, Claude draws what the image model cannot be paid
+`anthropic:claude-opus-5-6`, Claude draws what the image model cannot be paid
 for, or everything when no image model is set. People ask in the same words. It
 writes the picture as a web page and photographs it in Anthropic's sandbox, so
 it is good at cartoons, cards and posters with exact text, and cannot do photos,
-likenesses or changes to a photo. The reply comes first and the picture one to
-three minutes later. On Opus 5.5 one measured $0.17 to $0.46, so each chat has a
+likenesses or changes to a photo. The reply comes first and the picture two to
+four minutes later. On Opus 5.6 one measured $0.34 to $0.61, so each chat has a
 smaller cap of its own, `LLM_DRAWING_DAILY_CAP`. With code execution on too,
 reply to a drawing with what to change.
 

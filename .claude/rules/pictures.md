@@ -55,7 +55,11 @@ paths:
 - An SVG page photographed by the browser in Anthropic's sandbox, as a request of
   its own: only the prompt the model wrote goes in, and model and effort come from
   configuration, not the chat's pin or `/effort`. 59 to 186 seconds and $0.17 to
-  $0.46 on Opus 5.5 at medium; low was half that and visibly worse.
+  $0.46 on Opus 5.5 at medium, 123 to 217 and $0.34 to $0.61 on 5.6; low was half
+  that on 5.5 and visibly worse.
+- `drawing.MAX_TOKENS` (32,000) holds the thinking too, and one that stops there is
+  billed with no picture. A new model can think more at the same effort: draw a
+  detailed scene on it first, and keep the timeout long enough to spend it all.
 - It runs as a task, one per chat, and nothing about it is said before the reply
   is sent and stored (`Order.answered`). The stored question says what became of
   it (`NOTES`), or the next message would ask again.

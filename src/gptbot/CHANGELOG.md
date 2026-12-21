@@ -10,6 +10,10 @@ notice. No costs, no settings of a particular deployment, and nothing about a
 particular group or its members: this file is committed and the bot reads it
 aloud.
 
+## 2026.12.21.1
+
+- When I draw a picture myself, a busy scene with a lot going on no longer runs out of room half way.
+
 ## 2026.12.21
 
 - Claude Opus 5.6 and Sonnet 5.6 are out, and whoever may choose a Claude model here can pick either with /model.

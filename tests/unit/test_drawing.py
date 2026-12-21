@@ -130,6 +130,11 @@ async def drawings(database: Database) -> list[UsageRecord]:
         return list(rows.scalars())
 
 
+def test_the_room_can_be_spent_within_the_timeout() -> None:
+    """A drawing the clock stops is billed and reports no usage, so it is in no total."""
+    assert drawing.MAX_TOKENS / 91 < drawing.TIMEOUT_SECONDS
+
+
 class TestTheRequest:
     async def test_it_carries_the_description_and_nothing_else(self) -> None:
         studio = Studio(a_picture())

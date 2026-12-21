@@ -6,9 +6,10 @@ PROJECT_PLAN.md 5.31). Researched 2026-12-16 against Blender, which only runs
 there as an upload and whose freely written scenes failed two times in three,
 and a fixed renderer fed a scene as data, which looked plainer. Measured on
 Opus 5.5 at medium effort, three pictures: 59 to 186 seconds, 6,000 to 18,200
-output tokens, $0.17 to $0.46. So it is the second choice, never the first:
-the image model takes about ten seconds and does likeness and paint, which
-this cannot.
+output tokens, $0.17 to $0.46. On Opus 5.6 (2026-12-21), four more: 123 to 217
+seconds, 13,000 to 24,500 tokens, $0.34 to $0.61. So it is the second choice,
+never the first: the image model takes about ten seconds and does likeness and
+paint, which this cannot.
 
 It is a request of its own rather than code run inside the reply. A reply's
 output budget is far smaller, and updates are handled one at a time, so a
@@ -27,11 +28,15 @@ from typing import Literal
 from gptbot.llm.image import ImageRequest
 
 # Output, thinking included. A run that stops here is billed whole and draws
-# nothing, so the instructions hold the program well under it.
-MAX_TOKENS = 20_000
+# nothing, so the instructions hold the program well under it. 20,000 until
+# 2026-12-21, which Opus 5.6 spent whole on a detailed scene before running any
+# code; scenes as detailed then took it up to 24,500, 8,800 of them thinking.
+MAX_TOKENS = 32_000
 # Medium, whatever /effort a chat chose: the one level measured.
 EFFORT = "medium"
-# The whole drawing, every resumed request included.
+# The whole drawing, every resumed request included. Long enough to spend all of
+# MAX_TOKENS at the slowest pace measured, 91 a second with the rendering in it:
+# one stopped by the clock is billed and in no total.
 TIMEOUT_SECONDS = 420.0
 
 # Pixels for each shape generate_image offers (llm/image.py ASPECT_RATIOS).
